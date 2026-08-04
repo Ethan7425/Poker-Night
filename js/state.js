@@ -1,0 +1,114 @@
+// Initial state factory + shared constants.
+// Plain script (no ES modules) so the app also works when index.html is
+// opened directly via file:// — everything hangs off window.PN.
+(function (PN) {
+
+const SCHEMA_VERSION = 1;
+
+const PLAYER_PALETTE = [
+  '#e63946', // red
+  '#f4a300', // gold/amber
+  '#2a9d8f', // teal
+  '#457b9d', // steel blue
+  '#9b5de5', // violet
+  '#f15bb5', // pink
+  '#00bbf9', // sky
+  '#80b918', // lime green
+  '#ff7b00', // orange
+  '#4361ee', // indigo
+];
+
+const DEFAULT_CHIP_DENOMINATIONS = [
+  { value: 1, color: '#f1faee', label: 'White' },
+  { value: 5, color: '#e63946', label: 'Red' },
+  { value: 10, color: '#457b9d', label: 'Blue' },
+  { value: 25, color: '#2a9d8f', label: 'Green' },
+  { value: 100, color: '#1d1d1d', label: 'Black' },
+  { value: 500, color: '#7b2cbf', label: 'Purple' },
+];
+
+let idCounter = 0;
+function nextId(prefix) {
+  idCounter += 1;
+  return `${prefix}${Date.now().toString(36)}${idCounter}`;
+}
+
+function initialsFor(name) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function createInitialState() {
+  return {
+    meta: {
+      schemaVersion: SCHEMA_VERSION,
+      sessionId: nextId('session'),
+      createdAt: Date.now(),
+      mode: 'cash', // 'cash' | 'tournament'
+      phase: 'setup', // 'setup' | 'playing' | 'summary'
+    },
+    settings: {
+      buyInAmount: 20, // real-money value of the starting chip stack
+      cash: { smallBlind: 1, bigBlind: 2 },
+      tournament: {
+        levelDurationMinutes: 15,
+        blindSchedule: [
+          { small: 25, big: 50, ante: 0 },
+          { small: 50, big: 100, ante: 0 },
+          { small: 75, big: 150, ante: 0 },
+          { small: 100, big: 200, ante: 25 },
+          { small: 150, big: 300, ante: 25 },
+        ],
+        currentLevelIndex: 0,
+        levelTimer: { running: false, startedAt: null, accumulatedMs: 0 },
+      },
+      chipDenominations: DEFAULT_CHIP_DENOMINATIONS.map((d) => ({ ...d })),
+    },
+    players: [],
+    table: {
+      dealerButtonIndex: 0,
+      currentPlayerIndex: 0,
+      handNumber: 0,
+      currentRoundHighestBet: 0,
+      minRaiseIncrement: 0,
+      bettingClosed: false,
+    },
+    pot: { main: 0, sidePots: [] },
+    actionHistory: [],
+    handHistoryLog: [],
+  };
+}
+
+function createPlayer({ name, colorTag, startingStack }) {
+  return {
+    id: nextId('p'),
+    name,
+    colorTag,
+    avatarInitials: initialsFor(name),
+    seatIndex: 0, // assigned when added
+    stack: startingStack,
+    status: 'active', // active | folded | all-in | out | sitting-out
+    currentBet: 0,
+    totalCommittedThisHand: 0,
+    initialStack: startingStack, // never changes after creation; used for $ conversion ratio
+    totalBuyIns: startingStack,
+    totalCashOuts: 0,
+    handStartStack: startingStack,
+    eliminated: false,
+    eliminatedAtHand: null,
+    finishPlace: null,
+    netHistory: [],
+  };
+}
+
+PN.SCHEMA_VERSION = SCHEMA_VERSION;
+PN.PLAYER_PALETTE = PLAYER_PALETTE;
+PN.DEFAULT_CHIP_DENOMINATIONS = DEFAULT_CHIP_DENOMINATIONS;
+PN.nextId = nextId;
+PN.initialsFor = initialsFor;
+PN.createInitialState = createInitialState;
+PN.createPlayer = createPlayer;
+
+})(window.PN = window.PN || {});
