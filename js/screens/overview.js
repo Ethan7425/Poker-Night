@@ -1,10 +1,12 @@
 (function (PN) {
 const formatMoney = PN.formatMoney;
+const renderChipStack = PN.renderChipStack;
 const computeSidePots = PN.computeSidePots;
 const splitPotEvenly = PN.splitPotEvenly;
 const mountBlindTimer = PN.screens.tournament.mountBlindTimer;
-const playCoinChime = PN.playCoinChime;
+const playAwardChime = PN.playAwardChime;
 const vibrate = PN.vibrate;
+const CONFETTI_COLORS = ['#d4af37', '#e05348', '#4caf7d', '#457b9d', '#9b5de5', '#f4a300'];
 
 function computeBlindSeats(players, dealerButtonIndex) {
   const seats = players.map((p, idx) => ({ p, idx })).filter(({ p }) => p.status !== 'out');
@@ -158,58 +160,147 @@ function mount(root, ctx) {
     pots.forEach((p) => {
       selections.set(p.id, new Set(p.autoReturn ? p.eligiblePlayerIds : []));
     });
+    const minChipUnit = Math.min(...state.settings.chipDenominations.map((d) => d.value), 1);
+    const potTotal = pots.reduce((s, p) => s + p.amount, 0);
 
     const overlay = document.createElement('div');
     overlay.className = 'award-panel';
-    overlay.innerHTML = `<div class="award-panel__sheet"><h3 style="margin-bottom:0.8rem">Award Pot — Hand #${state.table.handNumber}</h3><div data-pots></div>
-      <div class="raise-panel__confirm-row" style="margin-top:0.8rem">
-        <button class="btn btn--ghost" data-cancel>Cancel</button>
-        <button class="btn btn--primary" data-confirm>Confirm Award</button>
+    overlay.innerHTML = `
+      <div class="award-panel__sheet">
+        <div class="award-panel__header">
+          <div class="award-panel__trophy">🏆</div>
+          <div>
+            <div class="award-panel__title">Award the Pot</div>
+            <div class="award-panel__subtitle">Hand #${state.table.handNumber} &middot; ${formatMoney(potTotal)} total</div>
+          </div>
+        </div>
+        <div data-pots></div>
+        <div class="raise-panel__confirm-row" style="margin-top:0.8rem">
+          <button class="btn btn--ghost" data-cancel>Cancel</button>
+          <button class="btn btn--primary btn--lg" data-confirm disabled>Confirm Award</button>
+        </div>
       </div>
-    </div>`;
+    `;
     document.body.appendChild(overlay);
 
     const potsHost = overlay.querySelector('[data-pots]');
-    pots.forEach((pot) => {
+    const confirmBtn = overlay.querySelector('[data-confirm]');
+
+    function renderPot(pot) {
       const block = document.createElement('div');
       block.className = 'pot-block';
-      block.innerHTML = `<div class="pot-block__title">${pot.id === 'main' ? 'Main Pot' : `Side Pot ${pot.id.replace('side', '')}`} — ${formatMoney(pot.amount)}</div>
-        <div data-winners></div>`;
-      const winnersHost = block.querySelector('[data-winners]');
+
+      const chipsHost = document.createElement('div');
+      chipsHost.className = 'pot-block__chips';
+      chipsHost.appendChild(renderChipStack(pot.amount, state.settings.chipDenominations, { compact: true }));
+
+      const header = document.createElement('div');
+      header.className = 'pot-block__header';
+      header.appendChild(chipsHost);
+      const headText = document.createElement('div');
+      headText.innerHTML = `
+        <div class="pot-block__title">${pot.id === 'main' ? 'Main Pot' : `Side Pot ${pot.id.replace('side', '')}`}</div>
+        <div class="pot-block__amount">${formatMoney(pot.amount)}</div>
+      `;
+      header.appendChild(headText);
+      block.appendChild(header);
+
+      const winnersHost = document.createElement('div');
+      winnersHost.className = 'pot-block__winners';
       pot.eligiblePlayerIds.forEach((pid) => {
         const p = state.players.find((pp) => pp.id === pid);
-        const chip = document.createElement('button');
-        chip.className = 'winner-chip' + (selections.get(pot.id).has(pid) ? ' selected' : '');
-        chip.textContent = p.name;
-        chip.style.borderColor = p.colorTag;
-        chip.addEventListener('click', () => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'winner-card' + (selections.get(pot.id).has(pid) ? ' selected' : '');
+        card.innerHTML = `
+          <div class="winner-card__avatar-wrap" style="--player-color:${p.colorTag}">
+            <div class="avatar winner-card__avatar" style="background:${p.colorTag}">${p.avatarInitials}</div>
+            <div class="winner-card__check">✓</div>
+          </div>
+          <div class="winner-card__name" style="color:${p.colorTag}">${escapeHtml(p.name)}</div>
+        `;
+        card.addEventListener('click', () => {
           const set = selections.get(pot.id);
           if (set.has(pid)) set.delete(pid); else set.add(pid);
-          chip.classList.toggle('selected');
+          card.classList.toggle('selected');
+          updatePreview();
+          updateConfirmState();
         });
-        winnersHost.appendChild(chip);
+        winnersHost.appendChild(card);
       });
+      block.appendChild(winnersHost);
+
+      const preview = document.createElement('div');
+      preview.className = 'pot-block__preview';
+      preview.dataset.previewFor = pot.id;
+      block.appendChild(preview);
+
       potsHost.appendChild(block);
-    });
+    }
+
+    function updatePreview() {
+      pots.forEach((pot) => {
+        const preview = potsHost.querySelector(`[data-preview-for="${pot.id}"]`);
+        const winnerIds = [...selections.get(pot.id)];
+        if (winnerIds.length === 0) { preview.textContent = ''; return; }
+        const amounts = splitPotEvenly(pot.amount, winnerIds, state.players, state.table.dealerButtonIndex, minChipUnit);
+        if (winnerIds.length === 1) {
+          const p = state.players.find((pp) => pp.id === winnerIds[0]);
+          preview.textContent = `${p.name} wins ${formatMoney(amounts[winnerIds[0]])}`;
+        } else {
+          preview.textContent = winnerIds.map((id) => {
+            const p = state.players.find((pp) => pp.id === id);
+            return `${p.name} ${formatMoney(amounts[id])}`;
+          }).join(' · ');
+        }
+      });
+    }
+
+    function updateConfirmState() {
+      confirmBtn.disabled = !pots.every((p) => selections.get(p.id).size > 0);
+    }
+
+    pots.forEach(renderPot);
+    updatePreview();
+    updateConfirmState();
 
     overlay.querySelector('[data-cancel]').addEventListener('click', () => {
       overlay.remove();
       ctx.scheduleOverviewAutoRevert();
     });
-    overlay.querySelector('[data-confirm]').addEventListener('click', () => {
-      const allChosen = pots.every((p) => selections.get(p.id).size > 0);
-      if (!allChosen) return;
-      const minChipUnit = Math.min(...state.settings.chipDenominations.map((d) => d.value), 1);
+    confirmBtn.addEventListener('click', () => {
+      if (confirmBtn.disabled) return;
       const awards = pots.map((pot) => {
         const winnerIds = [...selections.get(pot.id)];
         const amounts = splitPotEvenly(pot.amount, winnerIds, state.players, state.table.dealerButtonIndex, minChipUnit);
         return { potId: pot.id, winners: winnerIds.map((id) => ({ playerId: id, amount: amounts[id] })) };
       });
-      playCoinChime();
-      vibrate([20, 30, 20]);
+
+      const winningColors = [...new Set(awards.flatMap((a) => a.winners.map((w) => state.players.find((p) => p.id === w.playerId)?.colorTag)))].filter(Boolean);
+      overlay.querySelectorAll('.winner-card.selected').forEach((c) => c.classList.add('winner-card--celebrate'));
+      burstConfetti(overlay, winningColors.length ? winningColors : CONFETTI_COLORS);
+      playAwardChime();
+      vibrate([20, 30, 20, 30, 60]);
+      confirmBtn.disabled = true;
+      overlay.querySelector('[data-cancel]').disabled = true;
+
       ctx.dispatch({ type: 'AWARD_POT', payload: { awards } });
-      overlay.remove();
+      setTimeout(() => overlay.remove(), 900);
     });
+  }
+
+  function burstConfetti(container, colors) {
+    for (let i = 0; i < 22; i += 1) {
+      const piece = document.createElement('div');
+      piece.className = 'confetti-piece';
+      piece.style.background = colors[Math.floor(Math.random() * colors.length)];
+      piece.style.left = `${5 + Math.random() * 90}%`;
+      piece.style.animationDelay = `${Math.random() * 180}ms`;
+      piece.style.animationDuration = `${650 + Math.random() * 500}ms`;
+      piece.style.setProperty('--rot', `${Math.random() > 0.5 ? '' : '-'}${300 + Math.random() * 300}deg`);
+      container.appendChild(piece);
+      setTimeout(() => piece.remove(), 1400);
+    }
   }
 
   function openRebuySheet(state) {

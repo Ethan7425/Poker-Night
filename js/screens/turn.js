@@ -7,7 +7,9 @@ const roundToChipUnit = PN.roundToChipUnit;
 const getActiveBlinds = PN.getActiveBlinds;
 const computeMinRaiseTo = PN.computeMinRaiseTo;
 const computePotSizedRaiseTo = PN.computePotSizedRaiseTo;
-const playCoinChime = PN.playCoinChime;
+const playCheckChime = PN.playCheckChime;
+const playRaiseChime = PN.playRaiseChime;
+const playFoldChime = PN.playFoldChime;
 const vibrate = PN.vibrate;
 const mountBlindTimer = PN.screens.tournament.mountBlindTimer;
 
@@ -129,7 +131,8 @@ function mount(root, ctx) {
     checkOrCallBtn.className = `btn action-btn--${toCall > 0 ? 'call' : 'check'}`;
     checkOrCallBtn.textContent = toCall > 0 ? `Call ${formatMoney(toCall)}` : 'Check';
     checkOrCallBtn.addEventListener('click', () => {
-      confirmChime();
+      playCheckChime();
+      vibrate(15);
       ctx.dispatch({ type: toCall > 0 ? 'CALL' : 'CHECK', payload: { playerId: player.id } });
     });
 
@@ -137,7 +140,8 @@ function mount(root, ctx) {
     foldBtn.className = 'btn action-btn--fold';
     foldBtn.textContent = 'Fold';
     foldBtn.addEventListener('click', () => {
-      confirmChime();
+      playFoldChime();
+      vibrate(15);
       ctx.dispatch({ type: 'FOLD', payload: { playerId: player.id } });
     });
 
@@ -163,11 +167,6 @@ function mount(root, ctx) {
       ctx.navigate(s.table.bettingClosed ? 'overview' : 'handoff');
     });
     return btn;
-  }
-
-  function confirmChime() {
-    playCoinChime();
-    vibrate(15);
   }
 
   function openRaisePanel(actions, state, player) {
@@ -280,7 +279,7 @@ function mount(root, ctx) {
         snapshot();
         addedAmount += Math.min(d.value, room);
         pileChips.push(d);
-        playCoinChime();
+        playCheckChime();
         vibrate(10);
         refresh();
       });
@@ -296,7 +295,7 @@ function mount(root, ctx) {
         addedAmount = newAdded;
         pileChips = breakdownStack(newAdded, denominations)
           .flatMap((d) => Array(d.count).fill(d));
-        playCoinChime();
+        playCheckChime();
         vibrate(10);
         refresh();
       });
@@ -322,7 +321,8 @@ function mount(root, ctx) {
     panel.querySelector('[data-cancel]').addEventListener('click', () => panel.remove());
     panel.querySelector('[data-confirm]').addEventListener('click', () => {
       if (confirmBtn.disabled) return;
-      confirmChime();
+      playRaiseChime();
+      vibrate(20);
       ctx.dispatch({ type: isBet ? 'BET' : 'RAISE', payload: { playerId: player.id, amount: total() } });
     });
 
