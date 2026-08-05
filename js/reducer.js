@@ -1,5 +1,6 @@
 (function (PN) {
 const createPlayer = PN.createPlayer;
+const createInitialState = PN.createInitialState;
 
 // ---- pure selectors / helpers (exported for UI use too) ----
 
@@ -92,16 +93,25 @@ function postBlind(state, playerId, amount) {
   }));
 }
 
+// Posts blinds and returns { state, bbIndex } where bbIndex is the actual
+// players-array index of the big blind — the caller uses it to find who
+// acts first preflop (next active player after the BB).
+//
+// Heads-up (exactly 2 active seats) is a special case in real hold'em: the
+// dealer/button IS the small blind (acts first preflop, last on every
+// postflop street), and the other player is the big blind. With 3+ players
+// the dealer posts nothing and SB/BB are the next two seats to their left.
 function applyPostBlinds(state) {
   const blinds = getActiveBlinds(state);
   const seats = state.players
     .map((p, idx) => ({ p, idx }))
     .filter(({ p }) => p.status !== 'out');
-  if (seats.length < 2) return state;
+  if (seats.length < 2) return { state, bbIndex: state.table.currentPlayerIndex };
 
   const dealerSeatPos = seats.findIndex(({ idx }) => idx === state.table.dealerButtonIndex);
-  const sbPos = (dealerSeatPos + 1) % seats.length;
-  const bbPos = (dealerSeatPos + 2) % seats.length;
+  const headsUp = seats.length === 2;
+  const sbPos = headsUp ? dealerSeatPos : (dealerSeatPos + 1) % seats.length;
+  const bbPos = (dealerSeatPos + (headsUp ? 1 : 2)) % seats.length;
   const sbPlayer = seats[sbPos].p;
   const bbPlayer = seats[bbPos].p;
 
@@ -115,7 +125,7 @@ function applyPostBlinds(state) {
   next = postBlind(next, bbPlayer.id, blinds.big);
 
   const bbAfter = next.players.find((p) => p.id === bbPlayer.id);
-  return {
+  next = {
     ...next,
     table: {
       ...next.table,
@@ -123,6 +133,7 @@ function applyPostBlinds(state) {
       minRaiseIncrement: blinds.big,
     },
   };
+  return { state: next, bbIndex: seats[bbPos].idx };
 }
 
 // ---- reducer ----
@@ -164,9 +175,9 @@ function reducer(state, action) {
         pot: { main: 0, sidePots: [] },
       };
 
-      next = applyPostBlinds(next);
-
-      const bbIndex = (next.table.dealerButtonIndex + 2) % next.players.length;
+      const postBlinds = applyPostBlinds(next);
+      next = postBlinds.state;
+      const bbIndex = postBlinds.bbIndex;
       const firstToAct = getNextActivePlayerIndex(next.players, bbIndex);
       next = {
         ...next,
@@ -437,6 +448,10 @@ function reducer(state, action) {
           chipDenominations: chipDenominations ?? state.settings.chipDenominations,
         },
       };
+    }
+
+    case 'RESET_GAME': {
+      return createInitialState();
     }
 
     default:

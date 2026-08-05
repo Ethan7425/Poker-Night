@@ -92,6 +92,26 @@ function formatMoney(n) {
   return Math.round(n).toLocaleString('en-US');
 }
 
+// The smallest chip denomination in play — no bet/raise can be sized in
+// increments finer than this (e.g. can't put in $3 if the smallest chip
+// on the table is $5).
+function smallestChipValue(denominations) {
+  const values = (denominations || []).filter((d) => d.value > 0).map((d) => d.value);
+  return values.length ? Math.min(...values) : 1;
+}
+
+// Rounds `amount` to the nearest amount actually payable with the available
+// chip denominations. `direction` is 'up' | 'down' | 'nearest'.
+function roundToChipUnit(amount, denominations, direction = 'nearest') {
+  const unit = smallestChipValue(denominations);
+  if (direction === 'up') return Math.ceil(amount / unit) * unit;
+  if (direction === 'down') return Math.floor(amount / unit) * unit;
+  return Math.round(amount / unit) * unit;
+}
+
+PN.smallestChipValue = smallestChipValue;
+PN.roundToChipUnit = roundToChipUnit;
+
 PN.breakdownStack = breakdownStack;
 PN.chipTextColor = chipTextColor;
 PN.createChipEl = createChipEl;

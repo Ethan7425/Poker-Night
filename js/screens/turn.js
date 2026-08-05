@@ -1,6 +1,9 @@
 (function (PN) {
 const renderChipStack = PN.renderChipStack;
+const createChipEl = PN.createChipEl;
+const breakdownStack = PN.breakdownStack;
 const formatMoney = PN.formatMoney;
+const roundToChipUnit = PN.roundToChipUnit;
 const getActiveBlinds = PN.getActiveBlinds;
 const computeMinRaiseTo = PN.computeMinRaiseTo;
 const computePotSizedRaiseTo = PN.computePotSizedRaiseTo;
@@ -32,6 +35,20 @@ function mount(root, ctx) {
 
     el.className = 'turn';
 
+    const topbar = document.createElement('div');
+    topbar.className = 'topbar';
+    topbar.innerHTML = `
+      <button class="icon-btn" data-overview-btn title="Table overview">⊞</button>
+      <div class="topbar__title">Hand #${state.table.handNumber}</div>
+      <button class="icon-btn" data-undo-btn title="Undo last action" ${ctx.store.canUndo() ? '' : 'disabled'}>⟲</button>
+    `;
+    topbar.querySelector('[data-overview-btn]').addEventListener('click', () => {
+      ctx.navigate('overview');
+      ctx.scheduleOverviewAutoRevert();
+    });
+    topbar.querySelector('[data-undo-btn]').addEventListener('click', () => ctx.dispatch({ type: 'UNDO' }));
+    el.appendChild(topbar);
+
     const timerHost = document.createElement('div');
     el.appendChild(timerHost);
     const timerCleanup = mountBlindTimer(timerHost, ctx);
@@ -61,6 +78,7 @@ function mount(root, ctx) {
       </div>
       <div class="turn__stats">
         <div class="stat-card"><div class="stat-card__label">Stack</div><div class="stat-card__value" data-stack>${formatMoney(player.stack)}</div></div>
+        <div class="stat-card"><div class="stat-card__label">My Bet</div><div class="stat-card__value">${player.totalCommittedThisHand > 0 ? formatMoney(player.totalCommittedThisHand) : '—'}</div></div>
         <div class="stat-card"><div class="stat-card__label">To Call</div><div class="stat-card__value ${toCall > 0 ? 'gold' : ''}">${toCall > 0 ? formatMoney(toCall) : '—'}</div></div>
         <div class="stat-card"><div class="stat-card__label">Pot</div><div class="stat-card__value gold">${formatMoney(pot)}</div></div>
       </div>
@@ -71,12 +89,6 @@ function mount(root, ctx) {
     );
 
     renderActions(right, state, player, toCall);
-
-    const handle = document.createElement('div');
-    handle.className = 'overview-handle';
-    handle.textContent = '▲ swipe up / tap for table overview';
-    handle.addEventListener('click', () => { ctx.navigate('overview'); ctx.scheduleOverviewAutoRevert(); });
-    el.appendChild(handle);
 
     let touchStartY = null;
     el.addEventListener('touchstart', (e) => { touchStartY = e.touches[0].clientY; }, { passive: true });
@@ -91,7 +103,7 @@ function mount(root, ctx) {
   function statusLabel(player, state) {
     if (player.status === 'folded') return 'Folded — waiting to pass turn';
     if (player.status === 'all-in') return 'All-in';
-    return `Hand #${state.table.handNumber}`;
+    return 'Your turn';
   }
 
   function renderActions(right, state, player, toCall) {
@@ -164,73 +176,157 @@ function mount(root, ctx) {
 
     const isBet = state.table.currentRoundHighestBet === 0;
     const blinds = getActiveBlinds(state);
+    const denominations = [...state.settings.chipDenominations].sort((a, b) => a.value - b.value);
+    const alreadyIn = player.currentBet;
     const maxTo = player.currentBet + player.stack;
-    const minTo = Math.min(maxTo, isBet ? Math.max(blinds.big, 1) : computeMinRaiseTo(state));
-    const potTo = Math.min(maxTo, Math.max(minTo, Math.round(computePotSizedRaiseTo(state, player.id))));
+    // Legal min-raise per hold'em rules (big blind for a first bet, previous
+    // bet/raise size otherwise), rounded up to an amount actually payable
+    // with the chips on the table — never below the true minimum.
+    const rawMinTo = isBet ? Math.max(blinds.big, 1) : computeMinRaiseTo(state);
+    const minTo = Math.min(maxTo, roundToChipUnit(rawMinTo, denominations, 'up'));
+    const rawPotTo = computePotSizedRaiseTo(state, player.id);
+    const potTo = Math.min(maxTo, Math.max(minTo, roundToChipUnit(rawPotTo, denominations, 'nearest')));
+    const maxAdd = maxTo - alreadyIn;
 
-    let amount = Math.max(minTo, Math.min(potTo, maxTo));
+    let addedAmount = 0;
+    let pileChips = []; // literal denominations added, in click order — what's shown in the pile
+    const undoStack = []; // snapshots of {addedAmount, pileChips} taken before each change
 
     const panel = document.createElement('div');
     panel.className = 'raise-panel';
     panel.innerHTML = `
-      <div class="raise-panel__amount" data-amount></div>
-      <input type="range" class="raise-panel__slider" min="${minTo}" max="${maxTo}" step="1" data-slider />
+      <div class="raise-panel__totals">
+        <div class="raise-panel__stat"><div class="raise-panel__stat-label">Already In</div><div class="raise-panel__stat-value" data-already>${formatMoney(alreadyIn)}</div></div>
+        <div class="raise-panel__stat"><div class="raise-panel__stat-label">Adding</div><div class="raise-panel__stat-value gold" data-adding>${formatMoney(0)}</div></div>
+      </div>
+      <div class="raise-panel__amount-row">
+        <div class="raise-panel__amount-label">${isBet ? 'Betting' : 'Raising to'}</div>
+        <div class="raise-panel__amount" data-amount></div>
+      </div>
+      <div class="raise-panel__pile" data-pile></div>
+      <div class="raise-panel__hint" data-hint></div>
       <div class="raise-panel__shortcuts">
         <button class="btn btn--sm" data-set="${minTo}">Min</button>
         <button class="btn btn--sm" data-set="${potTo}">Pot</button>
         <button class="btn btn--sm" data-set="${maxTo}">All-in</button>
-        <button class="btn btn--sm btn--ghost" data-keypad>#</button>
       </div>
-      <div class="raise-panel__numpad" data-numpad hidden></div>
+      <div class="raise-panel__picker-label">Tap chips to add them — click as many times as you like</div>
+      <div class="raise-panel__chip-picker" data-picker></div>
+      <div class="raise-panel__tools">
+        <button class="btn btn--sm btn--ghost" data-undo-chip disabled>⌫ Remove Last</button>
+        <button class="btn btn--sm btn--ghost" data-clear disabled>Reset</button>
+      </div>
       <div class="raise-panel__confirm-row">
         <button class="btn btn--ghost" data-cancel>Cancel</button>
-        <button class="btn btn--primary" data-confirm>${isBet ? 'Confirm Bet' : 'Confirm Raise'}</button>
+        <button class="btn btn--primary" data-confirm disabled>${isBet ? 'Confirm Bet' : 'Confirm Raise'}</button>
       </div>
     `;
     actions.appendChild(panel);
 
     const amountEl = panel.querySelector('[data-amount]');
-    const slider = panel.querySelector('[data-slider]');
-    slider.value = String(amount);
+    const alreadyEl = panel.querySelector('[data-already]');
+    const addingEl = panel.querySelector('[data-adding]');
+    const pileEl = panel.querySelector('[data-pile]');
+    const hintEl = panel.querySelector('[data-hint]');
+    const undoChipBtn = panel.querySelector('[data-undo-chip]');
+    const clearBtn = panel.querySelector('[data-clear]');
+    const confirmBtn = panel.querySelector('[data-confirm]');
 
-    function setAmount(v) {
-      amount = Math.max(minTo, Math.min(maxTo, Math.round(v)));
-      amountEl.textContent = formatMoney(amount);
-      slider.value = String(amount);
+    function total() {
+      return alreadyIn + addedAmount;
     }
-    setAmount(amount);
 
-    slider.addEventListener('input', (e) => setAmount(Number(e.target.value)));
-    panel.querySelectorAll('[data-set]').forEach((b) => {
-      b.addEventListener('click', () => setAmount(Number(b.dataset.set)));
+    const MAX_PILE_CHIPS_SHOWN = 40;
+
+    function refresh() {
+      alreadyEl.textContent = formatMoney(alreadyIn);
+      addingEl.textContent = formatMoney(addedAmount);
+      amountEl.textContent = formatMoney(total());
+
+      pileEl.innerHTML = '';
+      pileChips.slice(0, MAX_PILE_CHIPS_SHOWN).forEach((d) => {
+        pileEl.appendChild(createChipEl(d, 30));
+      });
+      if (pileChips.length > MAX_PILE_CHIPS_SHOWN) {
+        const more = document.createElement('div');
+        more.className = 'raise-panel__pile-more';
+        more.textContent = `+${pileChips.length - MAX_PILE_CHIPS_SHOWN} more`;
+        pileEl.appendChild(more);
+      }
+
+      const legal = total() >= minTo;
+      confirmBtn.disabled = !legal;
+      undoChipBtn.disabled = undoStack.length === 0;
+      clearBtn.disabled = addedAmount === 0;
+      hintEl.textContent = legal ? '' : `Minimum ${isBet ? 'bet' : 'raise'} is ${formatMoney(minTo)}`;
+    }
+
+    function snapshot() {
+      undoStack.push({ addedAmount, pileChips: pileChips.slice() });
+    }
+
+    // Tapping a chip adds it (clamped so you can never push in more than
+    // you actually have) — chips are meant to be clicked repeatedly, just
+    // like physically grabbing more off your stack. The pile always shows
+    // literally what was clicked, not a re-optimized breakdown.
+    denominations.forEach((d) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip-picker-btn';
+      btn.appendChild(createChipEl(d, 46));
+      btn.addEventListener('click', () => {
+        const room = maxAdd - addedAmount;
+        if (room <= 0) return;
+        snapshot();
+        addedAmount += Math.min(d.value, room);
+        pileChips.push(d);
+        playCoinChime();
+        vibrate(10);
+        refresh();
+      });
+      panel.querySelector('[data-picker]').appendChild(btn);
     });
 
-    const numpad = panel.querySelector('[data-numpad]');
-    panel.querySelector('[data-keypad]').addEventListener('click', () => {
-      numpad.hidden = !numpad.hidden;
-      if (!numpad.hidden && !numpad.dataset.built) {
-        numpad.dataset.built = '1';
-        let entry = '';
-        ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'].forEach((k) => {
-          const kb = document.createElement('button');
-          kb.className = 'btn btn--sm';
-          kb.textContent = k;
-          kb.addEventListener('click', () => {
-            if (k === 'C') entry = '';
-            else if (k === '⌫') entry = entry.slice(0, -1);
-            else entry += k;
-            if (entry) setAmount(Number(entry));
-          });
-          numpad.appendChild(kb);
-        });
-      }
+    panel.querySelectorAll('[data-set]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const target = Math.max(alreadyIn, Math.min(maxTo, Number(b.dataset.set)));
+        const newAdded = target - alreadyIn;
+        if (newAdded === addedAmount) return;
+        snapshot();
+        addedAmount = newAdded;
+        pileChips = breakdownStack(newAdded, denominations)
+          .flatMap((d) => Array(d.count).fill(d));
+        playCoinChime();
+        vibrate(10);
+        refresh();
+      });
+    });
+
+    undoChipBtn.addEventListener('click', () => {
+      if (!undoStack.length) return;
+      const prev = undoStack.pop();
+      addedAmount = prev.addedAmount;
+      pileChips = prev.pileChips;
+      vibrate(10);
+      refresh();
+    });
+
+    clearBtn.addEventListener('click', () => {
+      if (addedAmount === 0) return;
+      snapshot();
+      addedAmount = 0;
+      pileChips = [];
+      refresh();
     });
 
     panel.querySelector('[data-cancel]').addEventListener('click', () => panel.remove());
     panel.querySelector('[data-confirm]').addEventListener('click', () => {
+      if (confirmBtn.disabled) return;
       confirmChime();
-      ctx.dispatch({ type: isBet ? 'BET' : 'RAISE', payload: { playerId: player.id, amount } });
+      ctx.dispatch({ type: isBet ? 'BET' : 'RAISE', payload: { playerId: player.id, amount: total() } });
     });
+
+    refresh();
   }
 
   function escapeHtml(s) {

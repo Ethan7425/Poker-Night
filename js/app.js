@@ -75,4 +75,13 @@ document.addEventListener('pointerdown', unlockAudio, { once: true });
 
 render();
 
+// Offline app-shell caching. Registration is a no-op (rejects silently)
+// under file:// or plain http hosting that doesn't support service workers
+// — the app already works fine without it in that case.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
+
 })(window.PN = window.PN || {});

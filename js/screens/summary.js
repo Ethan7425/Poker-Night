@@ -23,70 +23,64 @@ function mount(root, ctx) {
   el.className = 'summary';
   const state = ctx.state;
   const rows = buildLeaderboard(state);
-  const archived = { done: false };
+
+  // The session is over the moment this screen is reached (Overview's "End
+  // Session" already asked for confirmation) — archive immediately so the
+  // result is never in a confusing not-yet-saved limbo state.
+  ctx.persistence.archiveSession(state);
 
   function renderCurrentSession() {
     el.innerHTML = `
       <div class="topbar">
-        <button class="icon-btn" data-back>‹</button>
-        <div class="topbar__title">Session Summary</div>
-        <button class="icon-btn" data-all-time title="All-time leaderboard">☰</button>
+        <div style="width:40px"></div>
+        <div class="topbar__title">${state.meta.mode === 'tournament' ? 'Final Standings' : 'Session Summary'}</div>
+        <div style="width:40px"></div>
       </div>
       <div class="summary__body scroll-y">
-        <h2 style="margin-bottom:0.9rem">${state.meta.mode === 'tournament' ? 'Final Standings' : 'Net Results'}</h2>
+        <div class="center-msg" style="padding:0 0 1rem;color:var(--green-ok)">✓ Saved to the all-time leaderboard</div>
         <div data-rows></div>
-        <div style="margin-top:1.4rem" data-actions></div>
+        <div style="margin-top:1.4rem;display:flex;flex-direction:column;gap:0.6rem" data-actions></div>
       </div>
     `;
     const rowsHost = el.querySelector('[data-rows]');
     rows.forEach((r, i) => {
       const row = document.createElement('div');
       row.className = 'leaderboard-row';
-      const sign = r.netChips > 0 ? '+' : '';
+      // formatMoney() already prints its own "-" for negative chip counts,
+      // so only a "+" needs adding; the dollar line uses Math.abs() and
+      // needs an explicit sign in both directions.
+      const chipSign = r.netChips > 0 ? '+' : '';
+      const moneySign = r.netMoney > 0 ? '+' : r.netMoney < 0 ? '-' : '';
       row.innerHTML = `
         <div class="leaderboard-row__rank">${i + 1}</div>
         <div class="avatar" style="width:34px;height:34px;font-size:0.85rem;background:${r.player.colorTag}">${r.player.avatarInitials}</div>
         <div class="leaderboard-row__name" style="color:${r.player.colorTag}">${escapeHtml(r.player.name)}</div>
         <div style="text-align:right">
-          <div class="leaderboard-row__net ${r.netChips > 0 ? 'pos' : r.netChips < 0 ? 'neg' : ''}">${sign}${formatMoney(r.netChips)}</div>
-          <div class="leaderboard-row__money">${sign}$${Math.abs(r.netMoney).toFixed(2)}</div>
+          <div class="leaderboard-row__net ${r.netChips > 0 ? 'pos' : r.netChips < 0 ? 'neg' : ''}">${chipSign}${formatMoney(r.netChips)}</div>
+          <div class="leaderboard-row__money">${moneySign}$${Math.abs(r.netMoney).toFixed(2)}</div>
         </div>
       `;
       rowsHost.appendChild(row);
     });
 
     const actions = el.querySelector('[data-actions]');
-    if (!archived.done) {
-      const endBtn = document.createElement('button');
-      endBtn.className = 'btn btn--danger btn--block btn--lg';
-      endBtn.textContent = 'Confirm & Archive Session';
-      endBtn.addEventListener('click', () => {
-        ctx.persistence.archiveSession(state);
-        archived.done = true;
-        renderCurrentSession();
-      });
-      actions.appendChild(endBtn);
-    } else {
-      const msg = document.createElement('div');
-      msg.className = 'center-msg';
-      msg.style.padding = '0.6rem 0 1rem';
-      msg.textContent = 'Session archived to the all-time leaderboard.';
-      actions.appendChild(msg);
 
-      const newGameBtn = document.createElement('button');
-      newGameBtn.className = 'btn btn--primary btn--block btn--lg';
-      newGameBtn.textContent = 'New Game';
-      newGameBtn.addEventListener('click', () => {
-        window.location.reload();
-      });
-      actions.appendChild(newGameBtn);
-    }
+    const leaderboardBtn = document.createElement('button');
+    leaderboardBtn.className = 'btn btn--ghost btn--block btn--lg';
+    leaderboardBtn.textContent = '🏆 All-Time Leaderboard';
+    leaderboardBtn.addEventListener('click', renderAllTime);
+    actions.appendChild(leaderboardBtn);
 
-    el.querySelector('[data-back]').addEventListener('click', () => {
-      if (archived.done) return;
-      ctx.navigate('overview');
+    const newGameBtn = document.createElement('button');
+    newGameBtn.className = 'btn btn--primary btn--block btn--lg';
+    newGameBtn.textContent = '▶ Start New Game';
+    newGameBtn.addEventListener('click', () => {
+      // Navigate away first so the reset (which fires a store notification)
+      // never re-renders this now-stale summary screen against fresh state.
+      ctx.navigate('setup');
+      ctx.dispatch({ type: 'RESET_GAME' });
     });
-    el.querySelector('[data-all-time]').addEventListener('click', renderAllTime);
+    actions.appendChild(newGameBtn);
   }
 
   function renderAllTime() {
@@ -119,7 +113,7 @@ function mount(root, ctx) {
     list.forEach((r, i) => {
       const row = document.createElement('div');
       row.className = 'leaderboard-row';
-      const sign = r.netMoney > 0 ? '+' : '';
+      const sign = r.netMoney > 0 ? '+' : r.netMoney < 0 ? '-' : '';
       row.innerHTML = `
         <div class="leaderboard-row__rank">${i + 1}</div>
         <div class="leaderboard-row__name">${escapeHtml(r.name)}</div>

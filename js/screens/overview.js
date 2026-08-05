@@ -33,6 +33,17 @@ function mount(root, ctx) {
     const state = ctx.state;
     el.innerHTML = '';
 
+    const topbar = document.createElement('div');
+    topbar.className = 'topbar';
+    topbar.innerHTML = `
+      <button class="icon-btn" data-back-btn title="Back to turn">‹</button>
+      <div class="topbar__title">Hand #${state.table.handNumber}</div>
+      <button class="icon-btn" data-undo-btn title="Undo last action" ${ctx.store.canUndo() ? '' : 'disabled'}>⟲</button>
+    `;
+    topbar.querySelector('[data-back-btn]').addEventListener('click', () => ctx.navigate('turn'));
+    topbar.querySelector('[data-undo-btn]').addEventListener('click', () => ctx.dispatch({ type: 'UNDO' }));
+    el.appendChild(topbar);
+
     const timerHost = document.createElement('div');
     el.appendChild(timerHost);
     const timerCleanup = mountBlindTimer(timerHost, ctx);
@@ -117,20 +128,6 @@ function mount(root, ctx) {
       toolbar.appendChild(awardBtn);
     }
 
-    const backBtn = document.createElement('button');
-    backBtn.className = 'btn btn--ghost';
-    backBtn.textContent = '↩ Back to Turn';
-    backBtn.addEventListener('click', () => ctx.navigate('turn'));
-
-    const undoBtn = document.createElement('button');
-    undoBtn.className = 'btn btn--ghost';
-    undoBtn.textContent = '⟲ Undo';
-    undoBtn.disabled = !ctx.store.canUndo();
-    undoBtn.addEventListener('click', () => ctx.dispatch({ type: 'UNDO' }));
-
-    toolbar.appendChild(backBtn);
-    toolbar.appendChild(undoBtn);
-
     if (state.meta.mode === 'cash') {
       const rebuyBtn = document.createElement('button');
       rebuyBtn.className = 'btn btn--ghost';
@@ -148,7 +145,10 @@ function mount(root, ctx) {
     const endBtn = document.createElement('button');
     endBtn.className = 'btn btn--danger overview__toolbar-full';
     endBtn.textContent = 'End Session';
-    endBtn.addEventListener('click', () => ctx.navigate('summary'));
+    endBtn.addEventListener('click', () => {
+      const ok = window.confirm('End the session and save final results? This cannot be undone.');
+      if (ok) ctx.navigate('summary');
+    });
     toolbar.appendChild(endBtn);
   }
 

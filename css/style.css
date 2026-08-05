@@ -90,6 +90,7 @@ button { cursor: pointer; touch-action: manipulation; }
   font-size: 1.1rem;
 }
 .icon-btn:active { transform: scale(0.92); }
+.icon-btn[disabled] { opacity: 0.3; pointer-events: none; }
 
 /* ---------- top bar (in-game chrome) ---------- */
 .topbar {
@@ -278,7 +279,7 @@ button { cursor: pointer; touch-action: manipulation; }
 
 .turn__stats {
   flex-shrink: 0;
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  display: grid; grid-template-columns: repeat(2, 1fr);
   gap: 0.5rem;
   padding: 0 1rem;
   margin-bottom: 0.6rem;
@@ -321,10 +322,41 @@ button { cursor: pointer; touch-action: manipulation; }
   padding: 0.8rem;
   display: flex; flex-direction: column; gap: 0.6rem;
 }
-.raise-panel__amount { text-align: center; font-size: 2rem; font-weight: 700; color: var(--gold-bright); }
-.raise-panel__shortcuts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; }
-.raise-panel__slider { width: 100%; accent-color: var(--gold); }
-.raise-panel__numpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
+.raise-panel__totals { display: flex; justify-content: space-around; }
+.raise-panel__stat { text-align: center; }
+.raise-panel__stat-label { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-faint); }
+.raise-panel__stat-value { font-size: 1.1rem; font-weight: 700; margin-top: 0.1rem; }
+.raise-panel__stat-value.gold { color: var(--gold-bright); }
+.raise-panel__amount-row { text-align: center; }
+.raise-panel__amount-label { font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.raise-panel__amount { font-size: 2rem; font-weight: 700; color: var(--gold-bright); }
+.raise-panel__pile {
+  display: flex; flex-wrap: wrap; align-content: flex-start;
+  gap: 4px 2px;
+  min-height: 38px;
+  padding: 0.3rem;
+  background: rgba(0,0,0,0.18);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+}
+.raise-panel__pile .chip { margin-top: 0; }
+.raise-panel__pile-more { align-self: center; font-size: 0.75rem; color: var(--text-faint); padding: 0 0.3rem; }
+.raise-panel__hint { text-align: center; font-size: 0.78rem; color: var(--red-bright); min-height: 1em; }
+.raise-panel__shortcuts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
+.raise-panel__picker-label { text-align: center; font-size: 0.72rem; color: var(--text-faint); }
+.raise-panel__chip-picker {
+  display: flex; flex-wrap: wrap; justify-content: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0;
+}
+.chip-picker-btn {
+  background: none; border: none; padding: 0.2rem;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%;
+}
+.chip-picker-btn:active { transform: scale(0.88); }
+.chip-picker-btn .chip { margin-top: 0; box-shadow: 0 3px 0 rgba(0,0,0,0.35), inset 0 0 0 4px var(--chip-color), 0 2px 6px rgba(0,0,0,0.5); }
+.raise-panel__tools { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.4rem; }
 .raise-panel__confirm-row { display: grid; grid-template-columns: 1fr 2fr; gap: 0.5rem; }
 
 .pass-turn-btn {
@@ -339,14 +371,6 @@ button { cursor: pointer; touch-action: manipulation; }
   display: flex; align-items: center; justify-content: center; gap: 0.5rem;
 }
 
-.overview-handle {
-  flex-shrink: 0;
-  text-align: center;
-  padding: 0.35rem 0;
-  color: var(--text-faint);
-  font-size: 0.78rem;
-  letter-spacing: 0.06em;
-}
 
 /* ================= OVERVIEW ================= */
 .overview {
@@ -555,7 +579,7 @@ button { cursor: pointer; touch-action: manipulation; }
   .turn__left { flex: 1.1; min-width: 0; }
   .turn__right { flex: 1; min-width: 0; border-left: 1px solid var(--border); overflow-y: auto; }
   .turn__actions { border-top: none; }
-  .turn__stats { grid-template-columns: repeat(3, 1fr); gap: 0.4rem; }
+  .turn__stats { grid-template-columns: repeat(4, 1fr); gap: 0.4rem; }
   .turn__player { padding: 0.3rem 0.8rem 0.4rem; }
   .turn__avatar { width: 36px; height: 36px; font-size: 1rem; }
   .turn__name { font-size: 1.05rem; }
@@ -582,6 +606,7 @@ button { cursor: pointer; touch-action: manipulation; }
 
 /* small screens */
 @media (max-width: 380px) {
-  .turn__stats { grid-template-columns: repeat(3, 1fr); gap: 0.35rem; }
+  .turn__stats { gap: 0.35rem; }
   .stat-card { padding: 0.45rem 0.4rem; }
+  .stat-card__value { font-size: clamp(1.1rem, 4.5vw, 1.6rem); }
 }
