@@ -10,6 +10,7 @@ const computePotSizedRaiseTo = PN.computePotSizedRaiseTo;
 const playCheckChime = PN.playCheckChime;
 const playRaiseChime = PN.playRaiseChime;
 const playFoldChime = PN.playFoldChime;
+const playChipTick = PN.playChipTick;
 const vibrate = PN.vibrate;
 const mountBlindTimer = PN.screens.tournament.mountBlindTimer;
 
@@ -134,6 +135,9 @@ function mount(root, ctx) {
       playCheckChime();
       vibrate(15);
       ctx.dispatch({ type: toCall > 0 ? 'CALL' : 'CHECK', payload: { playerId: player.id } });
+      // A check has no further decision to make, so it hands off right
+      // away instead of waiting for a separate "Done / Pass Turn" tap.
+      if (toCall <= 0) passTurnAndNavigate();
     });
 
     const foldBtn = document.createElement('button');
@@ -157,15 +161,17 @@ function mount(root, ctx) {
     actions.appendChild(passTurnButton(state));
   }
 
+  function passTurnAndNavigate() {
+    ctx.dispatch({ type: 'PASS_TURN' });
+    const s = ctx.store.getState();
+    ctx.navigate(s.table.bettingClosed ? 'overview' : 'handoff');
+  }
+
   function passTurnButton(state) {
     const btn = document.createElement('button');
     btn.className = 'pass-turn-btn';
     btn.textContent = '✓ Done / Pass Turn';
-    btn.addEventListener('click', () => {
-      ctx.dispatch({ type: 'PASS_TURN' });
-      const s = ctx.store.getState();
-      ctx.navigate(s.table.bettingClosed ? 'overview' : 'handoff');
-    });
+    btn.addEventListener('click', passTurnAndNavigate);
     return btn;
   }
 
@@ -279,7 +285,7 @@ function mount(root, ctx) {
         snapshot();
         addedAmount += Math.min(d.value, room);
         pileChips.push(d);
-        playCheckChime();
+        playChipTick();
         vibrate(10);
         refresh();
       });
@@ -295,7 +301,7 @@ function mount(root, ctx) {
         addedAmount = newAdded;
         pileChips = breakdownStack(newAdded, denominations)
           .flatMap((d) => Array(d.count).fill(d));
-        playCheckChime();
+        playChipTick();
         vibrate(10);
         refresh();
       });

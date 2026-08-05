@@ -12,6 +12,7 @@ const SOUND_FILES = {
   fold: 'sounds/fold.wav',
   award: 'sounds/award.wav',
   blindup: 'sounds/blindup.wav',
+  chip: 'sounds/chip.wav',
 };
 
 const cache = {};
@@ -52,6 +53,7 @@ function playRaiseChime() { play('raise'); }
 function playFoldChime() { play('fold'); }
 function playAwardChime() { play('award'); }
 function playBlindLevelUp() { play('blindup'); }
+function playChipTick() { play('chip'); }
 
 function vibrate(pattern) {
   if (navigator.vibrate) {
@@ -66,6 +68,7 @@ PN.playRaiseChime = playRaiseChime;
 PN.playFoldChime = playFoldChime;
 PN.playAwardChime = playAwardChime;
 PN.playBlindLevelUp = playBlindLevelUp;
+PN.playChipTick = playChipTick;
 PN.vibrate = vibrate;
 
 })(window.PN = window.PN || {});

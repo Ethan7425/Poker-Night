@@ -1,6 +1,6 @@
 // App-shell cache so the banker screen keeps working with no signal at the
 // table. Cache-first for everything we ship; bump CACHE_NAME to invalidate.
-const CACHE_NAME = 'poker-night-v2';
+const CACHE_NAME = 'poker-night-v3';
 const SHELL_FILES = [
   './',
   './index.html',
@@ -30,6 +30,7 @@ const SHELL_FILES = [
   './sounds/fold.wav',
   './sounds/award.wav',
   './sounds/blindup.wav',
+  './sounds/chip.wav',
 ];
 
 self.addEventListener('install', (event) => {
