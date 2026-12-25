@@ -34,6 +34,81 @@ function getNextDealerIndex(players, fromIndex) {
   return fromIndex;
 }
 
+// Seats posting the blinds. Heads-up the dealer is the small blind.
+function getBlindSeats(players, dealerButtonIndex) {
+  const seats = players.map((p, idx) => ({ p, idx })).filter(({ p }) => p.status !== 'out');
+  const dealerPos = seats.findIndex(({ idx }) => idx === dealerButtonIndex);
+  if (seats.length < 2 || dealerPos === -1) return { sbIndex: -1, bbIndex: -1 };
+  const sbPos = seats.length === 2 ? dealerPos : (dealerPos + 1) % seats.length;
+  return { sbIndex: seats[sbPos].idx, bbIndex: seats[(sbPos + 1) % seats.length].idx };
+}
+
+// ---- betting round progress ----
+
+const STREETS = ['preflop', 'flop', 'turn', 'river'];
+
+function nextStreet(street) {
+  return STREETS[STREETS.indexOf(street) + 1] || null;
+}
+
+function hasMatched(state, p) {
+  return p.currentBet >= state.table.currentRoundHighestBet;
+}
+
+// True when nobody is left who could still bet against someone else.
+function isBettingOver(state) {
+  const active = state.players.filter((p) => p.status === 'active');
+  const allIn = state.players.filter((p) => p.status === 'all-in');
+  if (active.length + allIn.length <= 1) return true;
+  return active.length === 0 || (active.length === 1 && hasMatched(state, active[0]));
+}
+
+function isRoundComplete(state) {
+  return isBettingOver(state)
+    || state.players.every((p) => p.status !== 'active' || (p.hasActed && hasMatched(state, p)));
+}
+
+function closeBetting(state) {
+  return { ...state, table: { ...state.table, bettingClosed: true } };
+}
+
+// Moves to the next street. The small blind opens every street after the
+// preflop round (or, if they folded / are all-in, the next active player to
+// their left). Heads-up the dealer is the small blind, and by the rules the
+// other player opens.
+function advanceStreet(state) {
+  const street = nextStreet(state.table.street);
+  if (!street) return closeBetting(state);
+  let next = updateAllPlayers(state, () => ({ currentBet: 0, hasActed: false, lastAction: null }));
+  const firstToAct = getNextActivePlayerIndex(next.players, next.table.dealerButtonIndex);
+  next = {
+    ...next,
+    table: {
+      ...next.table,
+      street,
+      currentRoundHighestBet: 0,
+      minRaiseIncrement: getActiveBlinds(state).big,
+      currentPlayerIndex: firstToAct === null ? next.table.currentPlayerIndex : firstToAct,
+      bettingClosed: false,
+    },
+  };
+  next = logAction(next, 'END_BETTING_ROUND', {});
+  return isBettingOver(next) ? closeBetting(next) : next;
+}
+
+// Records what a player just did. When the price went up, everyone else has
+// to act again.
+function markActed(state, playerId, type, priceBefore) {
+  const reopened = state.table.currentRoundHighestBet > priceBefore;
+  return {
+    ...state,
+    players: state.players.map((p) => {
+      if (p.id !== playerId) return reopened ? { ...p, hasActed: false } : p;
+      return { ...p, hasActed: true, lastAction: { type, amount: p.currentBet } };
+    }),
+  };
+}
+
 function getLevelElapsedMs(state) {
   const t = state.settings.tournament.levelTimer;
   if (!t.running) return t.accumulatedMs;
@@ -74,6 +149,7 @@ function logAction(state, type, payload) {
     type,
     payload,
     handNumber: state.table.handNumber,
+    street: state.table.street,
     timestamp: Date.now(),
   };
   return { ...state, actionHistory: [...state.actionHistory, entry] };
@@ -108,12 +184,9 @@ function applyPostBlinds(state) {
     .filter(({ p }) => p.status !== 'out');
   if (seats.length < 2) return { state, bbIndex: state.table.currentPlayerIndex };
 
-  const dealerSeatPos = seats.findIndex(({ idx }) => idx === state.table.dealerButtonIndex);
-  const headsUp = seats.length === 2;
-  const sbPos = headsUp ? dealerSeatPos : (dealerSeatPos + 1) % seats.length;
-  const bbPos = (dealerSeatPos + (headsUp ? 1 : 2)) % seats.length;
-  const sbPlayer = seats[sbPos].p;
-  const bbPlayer = seats[bbPos].p;
+  const { sbIndex, bbIndex } = getBlindSeats(state.players, state.table.dealerButtonIndex);
+  const sbPlayer = state.players[sbIndex];
+  const bbPlayer = state.players[bbIndex];
 
   let next = state;
   if (blinds.ante > 0) {
@@ -124,6 +197,9 @@ function applyPostBlinds(state) {
   next = postBlind(next, sbPlayer.id, blinds.small);
   next = postBlind(next, bbPlayer.id, blinds.big);
 
+  next = updatePlayer(next, sbPlayer.id, (p) => ({ lastAction: { type: 'SB', amount: p.currentBet } }));
+  next = updatePlayer(next, bbPlayer.id, (p) => ({ lastAction: { type: 'BB', amount: p.currentBet } }));
+
   const bbAfter = next.players.find((p) => p.id === bbPlayer.id);
   next = {
     ...next,
@@ -131,9 +207,11 @@ function applyPostBlinds(state) {
       ...next.table,
       currentRoundHighestBet: bbAfter.currentBet,
       minRaiseIncrement: blinds.big,
+      sbIndex,
+      bbIndex,
     },
   };
-  return { state: next, bbIndex: seats[bbPos].idx };
+  return { state: next, bbIndex };
 }
 
 // ---- reducer ----
@@ -141,8 +219,7 @@ function applyPostBlinds(state) {
 function reducer(state, action) {
   switch (action.type) {
     case 'ADD_PLAYER': {
-      const { name, colorTag, startingStack } = action.payload;
-      const player = { ...createPlayer({ name, colorTag, startingStack }), seatIndex: state.players.length };
+      const player = { ...createPlayer(action.payload), seatIndex: state.players.length };
       return { ...state, players: [...state.players, player] };
     }
 
@@ -156,6 +233,8 @@ function reducer(state, action) {
         currentBet: 0,
         totalCommittedThisHand: 0,
         handStartStack: p.stack,
+        hasActed: false,
+        lastAction: null,
       }));
 
       const handNumber = state.table.handNumber + 1;
@@ -171,6 +250,7 @@ function reducer(state, action) {
           handNumber,
           dealerButtonIndex: dealerButtonIndex === -1 ? 0 : dealerButtonIndex,
           bettingClosed: false,
+          street: STREETS[0],
         },
         pot: { main: 0, sidePots: [] },
       };
@@ -187,11 +267,14 @@ function reducer(state, action) {
         },
       };
 
-      return logAction(next, 'START_HAND', {});
+      next = logAction(next, 'START_HAND', {});
+      return isBettingOver(next) ? closeBetting(next) : next;
     }
 
     case 'CHECK': {
-      return logAction(state, 'CHECK', action.payload);
+      const { playerId } = action.payload;
+      const next = markActed(state, playerId, 'CHECK', state.table.currentRoundHighestBet);
+      return logAction(next, 'CHECK', action.payload);
     }
 
     case 'CALL': {
@@ -199,16 +282,16 @@ function reducer(state, action) {
       const player = state.players.find((p) => p.id === playerId);
       if (!player) return state;
       const toCall = state.table.currentRoundHighestBet - player.currentBet;
-      if (toCall <= 0) return logAction(state, 'CALL', action.payload);
 
-      const amountMoved = Math.min(toCall, player.stack);
-      const next = updatePlayer(state, playerId, (p) => ({
+      const amountMoved = Math.max(0, Math.min(toCall, player.stack));
+      let next = updatePlayer(state, playerId, (p) => ({
         stack: p.stack - amountMoved,
         currentBet: p.currentBet + amountMoved,
         totalCommittedThisHand: p.totalCommittedThisHand + amountMoved,
         status: p.stack - amountMoved <= 0 ? 'all-in' : p.status,
       }));
-      return logAction(next, 'CALL', { ...action.payload, amountMoved });
+      next = markActed(next, playerId, 'CALL', state.table.currentRoundHighestBet);
+      return logAction(next, 'CALL', { ...action.payload, amountMoved, amount: player.currentBet + amountMoved });
     }
 
     case 'BET': {
@@ -227,6 +310,7 @@ function reducer(state, action) {
         ...next,
         table: { ...next.table, currentRoundHighestBet: newCurrentBet, minRaiseIncrement: newCurrentBet },
       };
+      next = markActed(next, playerId, 'BET', state.table.currentRoundHighestBet);
       return logAction(next, 'BET', { ...action.payload, delta });
     }
 
@@ -261,14 +345,26 @@ function reducer(state, action) {
           },
         };
       }
+      next = markActed(next, playerId, action.type, state.table.currentRoundHighestBet);
       return logAction(next, action.type, { ...action.payload, amount, delta });
     }
 
     case 'FOLD': {
-      return logAction(updatePlayer(state, action.payload.playerId, { status: 'folded' }), 'FOLD', action.payload);
+      const { playerId } = action.payload;
+      const next = markActed(
+        updatePlayer(state, playerId, { status: 'folded' }), playerId, 'FOLD', state.table.currentRoundHighestBet,
+      );
+      return logAction(next, 'FOLD', action.payload);
+    }
+
+    // A player's action plus passing the phone, as a single undo step.
+    case 'TAKE_TURN': {
+      return reducer(reducer(state, action.payload), { type: 'PASS_TURN' });
     }
 
     case 'PASS_TURN': {
+      if (isBettingOver(state)) return closeBetting(state);
+      if (isRoundComplete(state)) return advanceStreet(state);
       const nextIdx = getNextActivePlayerIndex(state.players, state.table.currentPlayerIndex);
       return {
         ...state,
@@ -281,20 +377,7 @@ function reducer(state, action) {
     }
 
     case 'END_BETTING_ROUND': {
-      const blinds = getActiveBlinds(state);
-      let next = updateAllPlayers(state, () => ({ currentBet: 0 }));
-      const firstToAct = getNextActivePlayerIndex(next.players, next.table.dealerButtonIndex);
-      next = {
-        ...next,
-        table: {
-          ...next.table,
-          currentRoundHighestBet: 0,
-          minRaiseIncrement: blinds.big,
-          currentPlayerIndex: firstToAct === null ? next.table.currentPlayerIndex : firstToAct,
-          bettingClosed: false,
-        },
-      };
-      return logAction(next, 'END_BETTING_ROUND', {});
+      return advanceStreet(state);
     }
 
     case 'REBUY': {
@@ -302,7 +385,8 @@ function reducer(state, action) {
       const next = updatePlayer(state, playerId, (p) => ({
         stack: p.stack + amount,
         totalBuyIns: p.totalBuyIns + amount,
-        status: p.status === 'out' ? 'active' : p.status,
+        // Buying back in mid-hand means sitting out until the next deal.
+        status: p.status === 'out' ? (state.table.street ? 'sitting-out' : 'active') : p.status,
       }));
       return logAction(next, 'REBUY', action.payload);
     }
@@ -343,8 +427,11 @@ function reducer(state, action) {
           ...p.netHistory,
           { handNumber: next.table.handNumber, net: p.stack - p.handStartStack, stackAfter: p.stack },
         ],
+        status: p.status === 'out' ? 'out' : 'active',
         currentBet: 0,
         totalCommittedThisHand: 0,
+        hasActed: false,
+        lastAction: null,
       }));
 
       // auto-elimination (tournament mode)
@@ -382,7 +469,9 @@ function reducer(state, action) {
         pot: { main: 0, sidePots: [] },
         table: { ...next.table, currentRoundHighestBet: 0, minRaiseIncrement: 0, bettingClosed: false },
       };
-      return logAction(next, 'AWARD_POT', action.payload);
+      next = logAction(next, 'AWARD_POT', action.payload);
+      // No street = between hands.
+      return { ...next, table: { ...next.table, street: null } };
     }
 
     case 'ADVANCE_BLIND_LEVEL': {
@@ -459,6 +548,9 @@ function reducer(state, action) {
   }
 }
 
+PN.STREETS = STREETS;
+PN.nextStreet = nextStreet;
+PN.getBlindSeats = getBlindSeats;
 PN.getActiveBlinds = getActiveBlinds;
 PN.getNextActivePlayerIndex = getNextActivePlayerIndex;
 PN.getNextDealerIndex = getNextDealerIndex;

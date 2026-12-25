@@ -2,8 +2,6 @@
 // backend later means changing only the bodies of these functions.
 (function (PN) {
 
-const SCHEMA_VERSION = PN.SCHEMA_VERSION;
-
 const ACTIVE_GAME_KEY = 'pokerNight.activeGame.v1';
 const SESSIONS_KEY = 'pokerNight.sessions.v1';
 const DEBOUNCE_MS = 300;
@@ -55,8 +53,20 @@ function archiveSession(state) {
 }
 
 function migrate(parsed) {
-  if (parsed?.meta?.schemaVersion === SCHEMA_VERSION) return parsed;
-  return parsed;
+  if (!parsed?.table || parsed.table.street !== undefined) return parsed;
+  // Games saved before streets and avatars existed.
+  const inHand = parsed.players.some((p) => p.totalCommittedThisHand > 0);
+  const streetsDone = parsed.actionHistory
+    .filter((a) => a.type === 'END_BETTING_ROUND' && a.handNumber === parsed.table.handNumber).length;
+  return {
+    ...parsed,
+    players: parsed.players.map((p, i) => ({ hasActed: false, lastAction: null, avatar: PN.defaultAvatar(i), ...p })),
+    table: {
+      ...parsed.table,
+      ...PN.getBlindSeats(parsed.players, parsed.table.dealerButtonIndex),
+      street: inHand ? PN.STREETS[Math.min(streetsDone, PN.STREETS.length - 1)] : null,
+    },
+  };
 }
 
 function buildSessionSummary(state) {

@@ -24,7 +24,9 @@ function createStore(reducer, initialState) {
     const prev = state;
     const next = reducer(state, action);
     if (next !== prev) {
-      undoStack.push(prev);
+      // Undo never crosses back into setup or a previous game.
+      if (action.type === 'RESET_GAME') undoStack.length = 0;
+      else if (prev.meta.phase !== 'setup') undoStack.push(prev);
       if (undoStack.length > MAX_UNDO) undoStack.shift();
       state = next;
       notify();

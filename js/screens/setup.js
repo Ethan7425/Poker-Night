@@ -2,6 +2,7 @@
 const PLAYER_PALETTE = PN.PLAYER_PALETTE;
 const DEFAULT_CHIP_DENOMINATIONS = PN.DEFAULT_CHIP_DENOMINATIONS;
 const renderChipStack = PN.renderChipStack;
+const { escapeHtml, icon, avatarHtml, randomAvatar, openAvatarEditor } = PN;
 
 const STEPS = ['Players', 'Chips', 'Rules'];
 
@@ -9,13 +10,22 @@ function paletteColor(i) {
   return PLAYER_PALETTE[i % PLAYER_PALETTE.length];
 }
 
+// A new seat gets its own colour and a random look nobody else has yet.
+function newPlayer(existing) {
+  const color = PLAYER_PALETTE.find((c) => !existing.some((p) => p.colorTag === c)) || paletteColor(existing.length);
+  return {
+    name: '',
+    colorTag: color,
+    startingStack: 500,
+    avatar: randomAvatar(existing.map((p) => p.avatar.character)),
+  };
+}
+
 function makeDefaultWizard() {
+  const first = newPlayer([]);
   return {
     step: 0,
-    players: [
-      { name: '', colorTag: paletteColor(0), startingStack: 500 },
-      { name: '', colorTag: paletteColor(1), startingStack: 500 },
-    ],
+    players: [first, newPlayer([first])],
     chipDenominations: DEFAULT_CHIP_DENOMINATIONS.map((d) => ({ ...d })),
     buyInAmount: 20,
     mode: 'cash',
@@ -39,8 +49,8 @@ function mount(root, ctx) {
   el.className = 'setup';
   el.innerHTML = `
     <div class="setup__header">
-      <div class="setup__brand">♠ Poker Night</div>
-      <div class="setup__step-label" data-step-label></div>
+      <div class="setup__brand">Poker Night</div>
+      <ol class="setup__steps" data-steps></ol>
     </div>
     <div class="setup__body scroll-y" data-body></div>
     <div class="setup__footer" data-footer></div>
@@ -49,10 +59,11 @@ function mount(root, ctx) {
 
   const body = el.querySelector('[data-body]');
   const footer = el.querySelector('[data-footer]');
-  const stepLabel = el.querySelector('[data-step-label]');
+  const stepsEl = el.querySelector('[data-steps]');
 
   function renderStep() {
-    stepLabel.textContent = `Step ${wizard.step + 1} of ${STEPS.length} — ${STEPS[wizard.step]}`;
+    stepsEl.innerHTML = STEPS.map((s, i) => `<li class="${i < wizard.step ? 'done' : ''}" ${i === wizard.step ? 'aria-current="step"' : ''}>${s}</li>`).join('');
+    body.scrollTop = 0;
     if (wizard.step === 0) renderPlayersStep();
     else if (wizard.step === 1) renderChipsStep();
     else renderRulesStep();
@@ -62,8 +73,10 @@ function mount(root, ctx) {
   // ---------------- Step 1: Players ----------------
   function renderPlayersStep() {
     body.innerHTML = `
-      <div class="field">
-        <label>Players (${wizard.players.length})</label>
+      <h1 class="setup__title">Who’s playing?</h1>
+      <p class="setup__hint">Tap a face to change it. Seat players in table order: the first one deals.</p>
+      <div>
+        <div class="player-row player-row--head"><span>Name</span><span>Chips</span></div>
         <div data-player-list></div>
         <button class="btn btn--ghost btn--block" data-add-player ${wizard.players.length >= 10 ? 'disabled' : ''}>+ Add player</button>
       </div>
@@ -73,12 +86,14 @@ function mount(root, ctx) {
       const row = document.createElement('div');
       row.className = 'player-row';
       row.innerHTML = `
-        <input type="color" class="color-swatch" value="${p.colorTag}" data-color />
-        <input type="text" placeholder="Player ${i + 1}" value="${p.name}" data-name maxlength="18" />
-        <input type="number" min="0" step="1" value="${p.startingStack}" data-stack title="Starting stack" />
-        <button class="remove-player-btn" data-remove ${wizard.players.length <= 2 ? 'disabled' : ''}>✕</button>
+        <button type="button" class="player-row__avatar" data-avatar aria-label="Change avatar">${avatarHtml(p)}<i>${icon('pencil')}</i></button>
+        <input type="text" placeholder="Player ${i + 1}" value="${escapeHtml(p.name)}" data-name maxlength="18" aria-label="Name" autocomplete="off" />
+        <input type="number" min="0" step="1" inputmode="numeric" value="${p.startingStack}" data-stack aria-label="Starting chips" />
+        <button class="remove-btn" data-remove aria-label="Remove player" ${wizard.players.length <= 2 ? 'disabled' : ''}>${icon('close')}</button>
       `;
-      row.querySelector('[data-color]').addEventListener('input', (e) => { p.colorTag = e.target.value; });
+      row.querySelector('[data-avatar]').addEventListener('click', () => {
+        openAvatarEditor(p, { title: p.name.trim() || `Player ${i + 1}`, onDone: renderPlayersStep });
+      });
       row.querySelector('[data-name]').addEventListener('input', (e) => { p.name = e.target.value; });
       row.querySelector('[data-stack]').addEventListener('input', (e) => { p.startingStack = Number(e.target.value) || 0; });
       row.querySelector('[data-remove]').addEventListener('click', () => {
@@ -89,21 +104,23 @@ function mount(root, ctx) {
     });
     body.querySelector('[data-add-player]')?.addEventListener('click', () => {
       if (wizard.players.length >= 10) return;
-      wizard.players.push({ name: '', colorTag: paletteColor(wizard.players.length), startingStack: 500 });
+      wizard.players.push(newPlayer(wizard.players));
       renderPlayersStep();
+      body.scrollTop = body.scrollHeight;
     });
   }
 
   // ---------------- Step 2: Chips ----------------
   function renderChipsStep() {
     body.innerHTML = `
+      <h1 class="setup__title">What’s in the chip box?</h1>
+      <p class="setup__hint">Match the colors and values to your real chips.</p>
       <div class="field">
-        <label>Chip denominations</label>
         <div data-denom-list></div>
         <button class="btn btn--ghost btn--block" data-add-denom ${wizard.chipDenominations.length >= 8 ? 'disabled' : ''}>+ Add denomination</button>
       </div>
       <div class="field">
-        <label>Preview (avg starting stack)</label>
+        <label>A starting stack looks like this</label>
         <div class="chip-preview-row" data-preview></div>
       </div>
     `;
@@ -116,9 +133,9 @@ function mount(root, ctx) {
         row.innerHTML = `
           <input type="color" value="${d.color}" data-color />
           <input type="number" min="1" step="1" value="${d.value}" data-value style="flex:1" />
-          <button class="remove-player-btn" data-remove ${wizard.chipDenominations.length <= 1 ? 'disabled' : ''}>✕</button>
+          <button class="remove-btn" aria-label="Remove" data-remove ${wizard.chipDenominations.length <= 1 ? 'disabled' : ''}>${icon('close')}</button>
         `;
-        row.querySelector('[data-color]').addEventListener('input', (e) => { d.color = e.target.value; renderChipsStep(); });
+        row.querySelector('[data-color]').addEventListener('change', (e) => { d.color = e.target.value; renderChipsStep(); });
         row.querySelector('[data-value]').addEventListener('input', (e) => { d.value = Number(e.target.value) || 1; });
         row.querySelector('[data-remove]').addEventListener('click', () => {
           wizard.chipDenominations.splice(i, 1);
@@ -142,9 +159,10 @@ function mount(root, ctx) {
   // ---------------- Step 3: Rules ----------------
   function renderRulesStep() {
     body.innerHTML = `
-      <div class="mode-toggle" data-mode-toggle>
-        <button data-mode="cash" class="${wizard.mode === 'cash' ? 'active' : ''}">Cash Game</button>
-        <button data-mode="tournament" class="${wizard.mode === 'tournament' ? 'active' : ''}">Tournament</button>
+      <h1 class="setup__title">House rules</h1>
+      <div class="segmented segmented--lg" data-mode-toggle>
+        <button data-mode="cash" aria-pressed="${wizard.mode === 'cash'}">Cash game</button>
+        <button data-mode="tournament" aria-pressed="${wizard.mode === 'tournament'}">Tournament</button>
       </div>
       <div class="field">
         <label>Buy-in amount ($ per starting stack)</label>
@@ -189,7 +207,7 @@ function mount(root, ctx) {
           <label>Blind schedule</label>
           <div data-schedule></div>
           <div class="field-row" style="margin-top:0.4rem">
-            <button class="btn btn--ghost" data-regen>Regenerate (double every level)</button>
+            <button class="btn btn--ghost" data-regen>Double each level</button>
             <button class="btn btn--ghost" data-add-level>+ Level</button>
           </div>
         </div>
@@ -222,15 +240,13 @@ function mount(root, ctx) {
     container.innerHTML = '';
     wizard.tournament.blindSchedule.forEach((lvl, i) => {
       const row = document.createElement('div');
-      row.className = 'field-row';
-      row.style.marginBottom = '0.4rem';
-      row.style.alignItems = 'center';
+      row.className = 'level-row';
       row.innerHTML = `
-        <span style="width:2.2em;color:var(--text-faint);font-size:0.85rem">L${i + 1}</span>
+        <span>L${i + 1}</span>
         <input type="number" min="0" value="${lvl.small}" data-lvl-small title="Small" />
         <input type="number" min="0" value="${lvl.big}" data-lvl-big title="Big" />
         <input type="number" min="0" value="${lvl.ante}" data-lvl-ante title="Ante" />
-        <button class="remove-player-btn" data-lvl-remove ${wizard.tournament.blindSchedule.length <= 1 ? 'disabled' : ''}>✕</button>
+        <button class="remove-btn" aria-label="Remove" data-lvl-remove ${wizard.tournament.blindSchedule.length <= 1 ? 'disabled' : ''}>${icon('close')}</button>
       `;
       row.querySelector('[data-lvl-small]').addEventListener('input', (e) => { lvl.small = Number(e.target.value) || 0; });
       row.querySelector('[data-lvl-big]').addEventListener('input', (e) => { lvl.big = Number(e.target.value) || 0; });
@@ -248,18 +264,14 @@ function mount(root, ctx) {
     footer.innerHTML = '';
     if (wizard.step > 0) {
       const back = document.createElement('button');
-      back.className = 'btn btn--ghost';
+      back.className = 'btn btn--lg';
       back.textContent = 'Back';
       back.addEventListener('click', () => { wizard.step -= 1; renderStep(); });
       footer.appendChild(back);
     }
-    const spacer = document.createElement('div');
-    spacer.className = 'spacer';
-    footer.appendChild(spacer);
-
     if (wizard.step < STEPS.length - 1) {
       const next = document.createElement('button');
-      next.className = 'btn btn--primary';
+      next.className = 'btn btn--primary btn--lg';
       next.textContent = 'Next';
       next.addEventListener('click', () => {
         if (wizard.step === 0) {
@@ -272,7 +284,7 @@ function mount(root, ctx) {
     } else {
       const start = document.createElement('button');
       start.className = 'btn btn--primary btn--lg';
-      start.textContent = 'Start Game';
+      start.textContent = 'Deal the first hand';
       start.addEventListener('click', startGame);
       footer.appendChild(start);
     }
@@ -282,7 +294,7 @@ function mount(root, ctx) {
     wizard.players.forEach((p) => {
       ctx.dispatch({
         type: 'ADD_PLAYER',
-        payload: { name: p.name.trim() || 'Player', colorTag: p.colorTag, startingStack: Math.max(0, p.startingStack) },
+        payload: { name: p.name.trim() || 'Player', colorTag: p.colorTag, avatar: p.avatar, startingStack: Math.max(0, p.startingStack) },
       });
     });
     ctx.dispatch({
@@ -301,7 +313,7 @@ function mount(root, ctx) {
       },
     });
     ctx.dispatch({ type: 'START_HAND', payload: {} });
-    ctx.navigate('handoff');
+    ctx.navigate(ctx.store.getState().table.bettingClosed ? 'overview' : 'handoff');
   }
 
   renderStep();

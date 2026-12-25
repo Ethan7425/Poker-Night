@@ -31,7 +31,8 @@ function clearOverviewIdleTimer() {
 function scheduleOverviewAutoRevert() {
   clearOverviewIdleTimer();
   overviewIdleTimer = setTimeout(() => {
-    if (route.screen === 'overview') navigate('turn');
+    const { street, bettingClosed } = store.getState().table;
+    if (route.screen === 'overview' && street && !bettingClosed && !document.querySelector('dialog[open]')) navigate('turn');
   }, 6000);
 }
 

@@ -1,5 +1,5 @@
 (function (PN) {
-const formatMoney = PN.formatMoney;
+const { formatMoney, escapeHtml, icon, avatarHtml } = PN;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const W = 600;
@@ -70,9 +70,9 @@ function mount(root, ctx) {
 
   el.innerHTML = `
     <div class="topbar">
-      <button class="icon-btn" data-back>‹</button>
-      <div class="topbar__title">Hand History</div>
-      <div style="width:40px"></div>
+      <button class="icon-btn" data-back aria-label="Back">${icon('back')}</button>
+      <div class="topbar__title">Hand history</div>
+      <span class="icon-btn-gap"></span>
     </div>
     <div class="history__body scroll-y">
       <div class="history__graph" data-graph></div>
@@ -90,7 +90,7 @@ function mount(root, ctx) {
   state.players.forEach((p) => {
     const item = document.createElement('div');
     item.className = 'legend-item';
-    item.innerHTML = `<span class="legend-dot" style="background:${p.colorTag}"></span>${escapeHtml(p.name)}`;
+    item.innerHTML = `${avatarHtml(p)}${escapeHtml(p.name)}`;
     legend.appendChild(item);
   });
   graphHost.appendChild(legend);
@@ -104,20 +104,14 @@ function mount(root, ctx) {
       item.className = 'hand-log-item';
       const winnerText = h.winners.map((w) => {
         const p = state.players.find((pp) => pp.id === w.playerId);
-        return `${p ? p.name : '?'} +${formatMoney(w.amount)}`;
+        return `${p ? escapeHtml(p.name) : '?'} +${formatMoney(w.amount)}`;
       }).join(', ');
       item.innerHTML = `
-        <div class="hand-log-item__title">Hand #${h.handNumber} — Pot ${formatMoney(h.potTotal)}</div>
+        <div class="hand-log-item__title">Hand ${h.handNumber}<span>Pot ${formatMoney(h.potTotal)}</span></div>
         <div class="hand-log-item__winners">${winnerText}</div>
       `;
       logHost.appendChild(item);
     });
-  }
-
-  function escapeHtml(s) {
-    const div = document.createElement('div');
-    div.textContent = s;
-    return div.innerHTML;
   }
 
   return () => { root.removeChild(el); };

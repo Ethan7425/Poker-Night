@@ -33,13 +33,6 @@ function nextId(prefix) {
   return `${prefix}${Date.now().toString(36)}${idCounter}`;
 }
 
-function initialsFor(name) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
 function createInitialState() {
   return {
     meta: {
@@ -74,6 +67,9 @@ function createInitialState() {
       currentRoundHighestBet: 0,
       minRaiseIncrement: 0,
       bettingClosed: false,
+      street: null, // null between hands, else preflop | flop | turn | river
+      sbIndex: -1,
+      bbIndex: -1,
     },
     pot: { main: 0, sidePots: [] },
     actionHistory: [],
@@ -81,17 +77,19 @@ function createInitialState() {
   };
 }
 
-function createPlayer({ name, colorTag, startingStack }) {
+function createPlayer({ name, colorTag, startingStack, avatar }) {
   return {
     id: nextId('p'),
     name,
     colorTag,
-    avatarInitials: initialsFor(name),
+    avatar, // { character, eyes, mouth, hat }, see avatars.js
     seatIndex: 0, // assigned when added
     stack: startingStack,
     status: 'active', // active | folded | all-in | out | sitting-out
     currentBet: 0,
     totalCommittedThisHand: 0,
+    hasActed: false, // since the last bet/raise of this betting round
+    lastAction: null, // { type, amount } within this betting round
     initialStack: startingStack, // never changes after creation; used for $ conversion ratio
     totalBuyIns: startingStack,
     totalCashOuts: 0,
@@ -107,7 +105,6 @@ PN.SCHEMA_VERSION = SCHEMA_VERSION;
 PN.PLAYER_PALETTE = PLAYER_PALETTE;
 PN.DEFAULT_CHIP_DENOMINATIONS = DEFAULT_CHIP_DENOMINATIONS;
 PN.nextId = nextId;
-PN.initialsFor = initialsFor;
 PN.createInitialState = createInitialState;
 PN.createPlayer = createPlayer;
 

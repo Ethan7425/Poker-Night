@@ -1,5 +1,5 @@
 (function (PN) {
-const formatMoney = PN.formatMoney;
+const { formatMoney, escapeHtml, icon, avatarHtml } = PN;
 
 function dollarsPerChip(state) {
   const ref = state.players.length
@@ -32,14 +32,18 @@ function mount(root, ctx) {
   function renderCurrentSession() {
     el.innerHTML = `
       <div class="topbar">
-        <div style="width:40px"></div>
-        <div class="topbar__title">${state.meta.mode === 'tournament' ? 'Final Standings' : 'Session Summary'}</div>
-        <div style="width:40px"></div>
+        <span class="icon-btn-gap"></span>
+        <div class="topbar__title">${state.meta.mode === 'tournament' ? 'Final standings' : 'Session summary'}</div>
+        <span class="icon-btn-gap"></span>
       </div>
       <div class="summary__body scroll-y">
-        <div class="center-msg" style="padding:0 0 1rem;color:var(--green-ok)">✓ Saved to the all-time leaderboard</div>
+        ${rows.length ? `<div class="podium">
+          ${avatarHtml(rows[0].player, { mood: 'joy', live: true })}
+          <h1>${escapeHtml(rows[0].player.name)} wins the night</h1>
+          <p>Saved to the all-time leaderboard</p>
+        </div>` : ''}
         <div data-rows></div>
-        <div style="margin-top:1.4rem;display:flex;flex-direction:column;gap:0.6rem" data-actions></div>
+        <div class="summary__actions" data-actions></div>
       </div>
     `;
     const rowsHost = el.querySelector('[data-rows]');
@@ -53,8 +57,8 @@ function mount(root, ctx) {
       const moneySign = r.netMoney > 0 ? '+' : r.netMoney < 0 ? '-' : '';
       row.innerHTML = `
         <div class="leaderboard-row__rank">${i + 1}</div>
-        <div class="avatar" style="width:34px;height:34px;font-size:0.85rem;background:${r.player.colorTag}">${r.player.avatarInitials}</div>
-        <div class="leaderboard-row__name" style="color:${r.player.colorTag}">${escapeHtml(r.player.name)}</div>
+        ${avatarHtml(r.player, { mood: r.netChips < 0 ? 'sweat' : null })}
+        <div class="leaderboard-row__name">${escapeHtml(r.player.name)}</div>
         <div style="text-align:right">
           <div class="leaderboard-row__net ${r.netChips > 0 ? 'pos' : r.netChips < 0 ? 'neg' : ''}">${chipSign}${formatMoney(r.netChips)}</div>
           <div class="leaderboard-row__money">${moneySign}$${Math.abs(r.netMoney).toFixed(2)}</div>
@@ -66,14 +70,14 @@ function mount(root, ctx) {
     const actions = el.querySelector('[data-actions]');
 
     const leaderboardBtn = document.createElement('button');
-    leaderboardBtn.className = 'btn btn--ghost btn--block btn--lg';
-    leaderboardBtn.textContent = '🏆 All-Time Leaderboard';
+    leaderboardBtn.className = 'btn btn--block btn--lg';
+    leaderboardBtn.textContent = 'All-time leaderboard';
     leaderboardBtn.addEventListener('click', renderAllTime);
     actions.appendChild(leaderboardBtn);
 
     const newGameBtn = document.createElement('button');
     newGameBtn.className = 'btn btn--primary btn--block btn--lg';
-    newGameBtn.textContent = '▶ Start New Game';
+    newGameBtn.textContent = 'New game';
     newGameBtn.addEventListener('click', () => {
       // Navigate away first so the reset (which fires a store notification)
       // never re-renders this now-stale summary screen against fresh state.
@@ -100,9 +104,9 @@ function mount(root, ctx) {
 
     el.innerHTML = `
       <div class="topbar">
-        <button class="icon-btn" data-back>‹</button>
-        <div class="topbar__title">All-Time Leaderboard</div>
-        <div style="width:40px"></div>
+        <button class="icon-btn" data-back aria-label="Back">${icon('back')}</button>
+        <div class="topbar__title">All-time leaderboard</div>
+        <span class="icon-btn-gap"></span>
       </div>
       <div class="summary__body scroll-y">
         ${list.length === 0 ? '<div class="center-msg" style="padding:2rem 0">No archived sessions yet.</div>' : ''}
@@ -132,12 +136,6 @@ function mount(root, ctx) {
       ? session.players.reduce((s, p) => s + (p.initialStack || p.totalBuyIns || 1), 0) / session.players.length
       : 1;
     return ref > 0 ? (session.buyInAmount || 0) / ref : 0;
-  }
-
-  function escapeHtml(s) {
-    const div = document.createElement('div');
-    div.textContent = s;
-    return div.innerHTML;
   }
 
   renderCurrentSession();

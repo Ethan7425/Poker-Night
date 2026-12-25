@@ -1,6 +1,6 @@
 // App-shell cache so the banker screen keeps working with no signal at the
 // table. Cache-first for everything we ship; bump CACHE_NAME to invalidate.
-const CACHE_NAME = 'poker-night-v3';
+const CACHE_NAME = 'poker-night-v5';
 const SHELL_FILES = [
   './',
   './index.html',
@@ -8,6 +8,9 @@ const SHELL_FILES = [
   './css/style.css',
   './js/state.js',
   './js/chips.js',
+  './js/ui.js',
+  './js/avatars.js',
+  './js/status.js',
   './js/sound.js',
   './js/sidepots.js',
   './js/reducer.js',

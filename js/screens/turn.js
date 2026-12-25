@@ -12,6 +12,7 @@ const playRaiseChime = PN.playRaiseChime;
 const playFoldChime = PN.playFoldChime;
 const playChipTick = PN.playChipTick;
 const vibrate = PN.vibrate;
+const { escapeHtml, icon, avatarHtml, moodFor, actionLabel } = PN;
 const mountBlindTimer = PN.screens.tournament.mountBlindTimer;
 
 function mount(root, ctx) {
@@ -28,22 +29,22 @@ function mount(root, ctx) {
     const player = currentPlayer(state);
     el.innerHTML = '';
 
-    if (!player) {
-      el.className = 'turn';
-      el.innerHTML = `<div class="center-msg"><h2>No player to act</h2>
-        <button class="btn btn--primary" data-to-overview>Go to Overview</button></div>`;
+    const { street, bettingClosed } = state.table;
+    el.className = 'turn';
+
+    if (!player || !street || bettingClosed) {
+      el.innerHTML = `<div class="center-msg"><h2>${street ? 'Betting is done' : 'Between hands'}</h2>
+        <button class="btn btn--primary btn--lg" data-to-overview>Go to the table</button></div>`;
       el.querySelector('[data-to-overview]').addEventListener('click', () => ctx.navigate('overview'));
       return;
     }
 
-    el.className = 'turn';
-
     const topbar = document.createElement('div');
     topbar.className = 'topbar';
     topbar.innerHTML = `
-      <button class="icon-btn" data-overview-btn title="Table overview">⊞</button>
-      <div class="topbar__title">Hand #${state.table.handNumber}</div>
-      <button class="icon-btn" data-undo-btn title="Undo last action" ${ctx.store.canUndo() ? '' : 'disabled'}>⟲</button>
+      <button class="icon-btn" data-overview-btn aria-label="Table overview">${icon('table')}</button>
+      <div class="topbar__title">Hand ${state.table.handNumber} · ${PN.STREET_LABELS[street]}</div>
+      <button class="icon-btn" data-undo-btn aria-label="Undo last action" ${ctx.store.canUndo() ? '' : 'disabled'}>${icon('undo')}</button>
     `;
     topbar.querySelector('[data-overview-btn]').addEventListener('click', () => {
       ctx.navigate('overview');
@@ -56,6 +57,8 @@ function mount(root, ctx) {
     el.appendChild(timerHost);
     const timerCleanup = mountBlindTimer(timerHost, ctx);
     if (timerCleanup) cleanups.push(timerCleanup);
+
+    el.appendChild(PN.createStatusRail(state));
 
     const cols = document.createElement('div');
     cols.className = 'turn__cols';
@@ -72,20 +75,22 @@ function mount(root, ctx) {
     const pot = state.players.reduce((s, p) => s + p.totalCommittedThisHand, 0);
 
     left.innerHTML = `
-      <div class="turn__player">
-        <div class="avatar turn__avatar" style="background:${player.colorTag}">${player.avatarInitials}</div>
-        <div>
-          <div class="turn__name" style="color:${player.colorTag}">${escapeHtml(player.name)}</div>
-          <div class="turn__status">${statusLabel(player, state)}</div>
+      <div class="turn__stage" style="--player:${player.colorTag}">
+        <div class="turn__pot"><span>Pot</span><b>${formatMoney(pot)}</b></div>
+        <div class="turn__player">
+          ${avatarHtml(player, { live: true, mood: moodFor(player), className: 'turn__avatar' })}
+          <div>
+            <h1 class="turn__name">${escapeHtml(player.name)}</h1>
+            <div class="turn__status">${statusLabel(player, toCall)}</div>
+          </div>
         </div>
+        <div class="turn__chips" data-chips></div>
+        <dl class="turn__stats">
+          <div><dt>Your stack</dt><dd>${formatMoney(player.stack)}</dd></div>
+          <div><dt>In the pot</dt><dd>${formatMoney(player.totalCommittedThisHand)}</dd></div>
+          <div class="${toCall > 0 ? 'is-hot' : ''}"><dt>To call</dt><dd>${formatMoney(toCall)}</dd></div>
+        </dl>
       </div>
-      <div class="turn__stats">
-        <div class="stat-card"><div class="stat-card__label">Stack</div><div class="stat-card__value" data-stack>${formatMoney(player.stack)}</div></div>
-        <div class="stat-card"><div class="stat-card__label">My Bet</div><div class="stat-card__value">${player.totalCommittedThisHand > 0 ? formatMoney(player.totalCommittedThisHand) : '—'}</div></div>
-        <div class="stat-card"><div class="stat-card__label">To Call</div><div class="stat-card__value ${toCall > 0 ? 'gold' : ''}">${toCall > 0 ? formatMoney(toCall) : '—'}</div></div>
-        <div class="stat-card"><div class="stat-card__label">Pot</div><div class="stat-card__value gold">${formatMoney(pot)}</div></div>
-      </div>
-      <div class="turn__chips" data-chips></div>
     `;
     left.querySelector('[data-chips]').appendChild(
       renderChipStack(player.stack, state.settings.chipDenominations, {}),
@@ -103,10 +108,10 @@ function mount(root, ctx) {
     }, { passive: true });
   }
 
-  function statusLabel(player, state) {
-    if (player.status === 'folded') return 'Folded — waiting to pass turn';
+  function statusLabel(player, toCall) {
+    if (player.hasActed && player.lastAction) return actionLabel(player.lastAction.type, player.lastAction.amount);
     if (player.status === 'all-in') return 'All-in';
-    return 'Your turn';
+    return toCall > 0 ? `Your turn · ${formatMoney(toCall)} to call` : 'Your turn · free to check';
   }
 
   function renderActions(right, state, player, toCall) {
@@ -115,13 +120,9 @@ function mount(root, ctx) {
     actions.className = 'turn__actions';
     right.appendChild(actions);
 
-    if (player.status !== 'active') {
-      const msg = document.createElement('div');
-      msg.className = 'center-msg';
-      msg.style.padding = '0.5rem';
-      msg.innerHTML = `<div>${player.status === 'folded' ? 'You folded this hand.' : 'You are all-in — no more actions.'}</div>`;
-      actions.appendChild(msg);
-      actions.appendChild(passTurnButton(state));
+    // Only reachable in games saved before actions passed the turn themselves.
+    if (player.status !== 'active' || player.hasActed) {
+      actions.appendChild(passTurnButton());
       return;
     }
 
@@ -134,10 +135,7 @@ function mount(root, ctx) {
     checkOrCallBtn.addEventListener('click', () => {
       playCheckChime();
       vibrate(15);
-      ctx.dispatch({ type: toCall > 0 ? 'CALL' : 'CHECK', payload: { playerId: player.id } });
-      // A check has no further decision to make, so it hands off right
-      // away instead of waiting for a separate "Done / Pass Turn" tap.
-      if (toCall <= 0) passTurnAndNavigate();
+      takeTurn({ type: toCall > 0 ? 'CALL' : 'CHECK', payload: { playerId: player.id } });
     });
 
     const foldBtn = document.createElement('button');
@@ -146,7 +144,7 @@ function mount(root, ctx) {
     foldBtn.addEventListener('click', () => {
       playFoldChime();
       vibrate(15);
-      ctx.dispatch({ type: 'FOLD', payload: { playerId: player.id } });
+      takeTurn({ type: 'FOLD', payload: { playerId: player.id } });
     });
 
     const raiseBtn = document.createElement('button');
@@ -154,31 +152,35 @@ function mount(root, ctx) {
     raiseBtn.textContent = state.table.currentRoundHighestBet > 0 ? 'Raise' : 'Bet';
     raiseBtn.addEventListener('click', () => openRaisePanel(actions, state, player));
 
-    row.appendChild(checkOrCallBtn);
     row.appendChild(foldBtn);
+    row.appendChild(checkOrCallBtn);
     row.appendChild(raiseBtn);
     actions.appendChild(row);
-    actions.appendChild(passTurnButton(state));
   }
 
-  function passTurnAndNavigate() {
-    ctx.dispatch({ type: 'PASS_TURN' });
+  // Every action hands off to the next player right away.
+  function takeTurn(action) {
+    ctx.dispatch({ type: 'TAKE_TURN', payload: action });
+    goToNextPlayer();
+  }
+
+  function goToNextPlayer() {
     const s = ctx.store.getState();
     ctx.navigate(s.table.bettingClosed ? 'overview' : 'handoff');
   }
 
-  function passTurnButton(state) {
+  function passTurnButton() {
     const btn = document.createElement('button');
-    btn.className = 'pass-turn-btn';
-    btn.textContent = '✓ Done / Pass Turn';
-    btn.addEventListener('click', passTurnAndNavigate);
+    btn.className = 'btn btn--primary btn--lg btn--block';
+    btn.textContent = 'Done, pass the phone';
+    btn.addEventListener('click', () => {
+      ctx.dispatch({ type: 'PASS_TURN' });
+      goToNextPlayer();
+    });
     return btn;
   }
 
   function openRaisePanel(actions, state, player) {
-    const existing = actions.querySelector('.raise-panel');
-    if (existing) { existing.remove(); return; }
-
     const isBet = state.table.currentRoundHighestBet === 0;
     const blinds = getActiveBlinds(state);
     const denominations = [...state.settings.chipDenominations].sort((a, b) => a.value - b.value);
@@ -200,13 +202,10 @@ function mount(root, ctx) {
     const panel = document.createElement('div');
     panel.className = 'raise-panel';
     panel.innerHTML = `
-      <div class="raise-panel__totals">
-        <div class="raise-panel__stat"><div class="raise-panel__stat-label">Already In</div><div class="raise-panel__stat-value" data-already>${formatMoney(alreadyIn)}</div></div>
-        <div class="raise-panel__stat"><div class="raise-panel__stat-label">Adding</div><div class="raise-panel__stat-value gold" data-adding>${formatMoney(0)}</div></div>
-      </div>
       <div class="raise-panel__amount-row">
         <div class="raise-panel__amount-label">${isBet ? 'Betting' : 'Raising to'}</div>
         <div class="raise-panel__amount" data-amount></div>
+        <div class="raise-panel__split">${formatMoney(alreadyIn)} already in + <b data-adding>0</b></div>
       </div>
       <div class="raise-panel__pile" data-pile></div>
       <div class="raise-panel__hint" data-hint></div>
@@ -215,21 +214,20 @@ function mount(root, ctx) {
         <button class="btn btn--sm" data-set="${potTo}">Pot</button>
         <button class="btn btn--sm" data-set="${maxTo}">All-in</button>
       </div>
-      <div class="raise-panel__picker-label">Tap chips to add them — click as many times as you like</div>
       <div class="raise-panel__chip-picker" data-picker></div>
       <div class="raise-panel__tools">
-        <button class="btn btn--sm btn--ghost" data-undo-chip disabled>⌫ Remove Last</button>
+        <button class="btn btn--sm btn--ghost" data-undo-chip disabled>Remove last</button>
         <button class="btn btn--sm btn--ghost" data-clear disabled>Reset</button>
       </div>
       <div class="raise-panel__confirm-row">
         <button class="btn btn--ghost" data-cancel>Cancel</button>
-        <button class="btn btn--primary" data-confirm disabled>${isBet ? 'Confirm Bet' : 'Confirm Raise'}</button>
+        <button class="btn btn--primary" data-confirm disabled>${isBet ? 'Confirm bet' : 'Confirm raise'}</button>
       </div>
     `;
     actions.appendChild(panel);
+    el.classList.add('is-raising');
 
     const amountEl = panel.querySelector('[data-amount]');
-    const alreadyEl = panel.querySelector('[data-already]');
     const addingEl = panel.querySelector('[data-adding]');
     const pileEl = panel.querySelector('[data-pile]');
     const hintEl = panel.querySelector('[data-hint]');
@@ -244,7 +242,6 @@ function mount(root, ctx) {
     const MAX_PILE_CHIPS_SHOWN = 40;
 
     function refresh() {
-      alreadyEl.textContent = formatMoney(alreadyIn);
       addingEl.textContent = formatMoney(addedAmount);
       amountEl.textContent = formatMoney(total());
 
@@ -278,6 +275,7 @@ function mount(root, ctx) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'chip-picker-btn';
+      btn.setAttribute('aria-label', `Add ${d.value}`);
       btn.appendChild(createChipEl(d, 46));
       btn.addEventListener('click', () => {
         const room = maxAdd - addedAmount;
@@ -324,21 +322,15 @@ function mount(root, ctx) {
       refresh();
     });
 
-    panel.querySelector('[data-cancel]').addEventListener('click', () => panel.remove());
+    panel.querySelector('[data-cancel]').addEventListener('click', () => { panel.remove(); el.classList.remove('is-raising'); });
     panel.querySelector('[data-confirm]').addEventListener('click', () => {
       if (confirmBtn.disabled) return;
       playRaiseChime();
       vibrate(20);
-      ctx.dispatch({ type: isBet ? 'BET' : 'RAISE', payload: { playerId: player.id, amount: total() } });
+      takeTurn({ type: isBet ? 'BET' : 'RAISE', payload: { playerId: player.id, amount: total() } });
     });
 
     refresh();
-  }
-
-  function escapeHtml(s) {
-    const div = document.createElement('div');
-    div.textContent = s;
-    return div.innerHTML;
   }
 
   fullRender();

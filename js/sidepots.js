@@ -46,11 +46,19 @@ function computeSidePots(players) {
     pots.push({ amount: topAmount, eligiblePlayerIds, capAmount: null });
   }
 
-  return pots.map((p, i) => ({
-    id: i === 0 ? 'main' : `side${i}`,
-    ...p,
-    autoReturn: p.eligiblePlayerIds.length === 1,
-  }));
+  // After a manually skipped street, whoever is left may not have paid into a
+  // pot everyone else folded. They still win it.
+  const stillIn = players.filter((p) => p.status === 'active' || p.status === 'all-in').map((p) => p.id);
+
+  return pots.map((p, i) => {
+    const eligiblePlayerIds = p.eligiblePlayerIds.length ? p.eligiblePlayerIds : stillIn;
+    return {
+      id: i === 0 ? 'main' : `side${i}`,
+      ...p,
+      eligiblePlayerIds,
+      autoReturn: eligiblePlayerIds.length === 1,
+    };
+  });
 }
 
 // Splits `amount` evenly among winnerIds (in chipUnit increments), giving

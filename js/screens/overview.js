@@ -6,17 +6,8 @@ const splitPotEvenly = PN.splitPotEvenly;
 const mountBlindTimer = PN.screens.tournament.mountBlindTimer;
 const playAwardChime = PN.playAwardChime;
 const vibrate = PN.vibrate;
+const { escapeHtml, icon, avatarHtml, moodFor, playerStatus, seatBadges, openSheet } = PN;
 const CONFETTI_COLORS = ['#d4af37', '#e05348', '#4caf7d', '#457b9d', '#9b5de5', '#f4a300'];
-
-function computeBlindSeats(players, dealerButtonIndex) {
-  const seats = players.map((p, idx) => ({ p, idx })).filter(({ p }) => p.status !== 'out');
-  if (seats.length < 2) return { sbIndex: -1, bbIndex: -1 };
-  const dealerSeatPos = seats.findIndex(({ idx }) => idx === dealerButtonIndex);
-  if (dealerSeatPos === -1) return { sbIndex: -1, bbIndex: -1 };
-  const sbPos = (dealerSeatPos + 1) % seats.length;
-  const bbPos = (dealerSeatPos + 2) % seats.length;
-  return { sbIndex: seats[sbPos].idx, bbIndex: seats[bbPos].idx };
-}
 
 function mount(root, ctx) {
   const el = document.createElement('div');
@@ -26,7 +17,7 @@ function mount(root, ctx) {
 
   el.addEventListener('click', () => {
     const s = ctx.store.getState();
-    if (!s.table.bettingClosed && s.players[s.table.currentPlayerIndex]) {
+    if (s.table.street && !s.table.bettingClosed && s.players[s.table.currentPlayerIndex]) {
       ctx.scheduleOverviewAutoRevert();
     }
   });
@@ -35,13 +26,20 @@ function mount(root, ctx) {
     const state = ctx.state;
     el.innerHTML = '';
 
+    const { street, bettingClosed } = state.table;
+    const contenders = state.players.filter((p) => p.status === 'active' || p.status === 'all-in');
+
     const topbar = document.createElement('div');
     topbar.className = 'topbar';
     topbar.innerHTML = `
-      <button class="icon-btn" data-back-btn title="Back to turn">‹</button>
-      <div class="topbar__title">Hand #${state.table.handNumber}</div>
-      <button class="icon-btn" data-undo-btn title="Undo last action" ${ctx.store.canUndo() ? '' : 'disabled'}>⟲</button>
+      <button class="icon-btn" data-back-btn aria-label="Back to turn" ${street && !bettingClosed ? '' : 'disabled'}>${icon('back')}</button>
+      <div class="topbar__title">Hand ${state.table.handNumber}${street ? ` · ${PN.STREET_LABELS[street]}` : ''}</div>
+      <div class="topbar__group">
+        <button class="icon-btn" data-status-btn aria-label="Who did what">${icon('list')}</button>
+        <button class="icon-btn" data-undo-btn aria-label="Undo last action" ${ctx.store.canUndo() ? '' : 'disabled'}>${icon('undo')}</button>
+      </div>
     `;
+    topbar.querySelector('[data-status-btn]').addEventListener('click', () => PN.openStatusSheet(state));
     topbar.querySelector('[data-back-btn]').addEventListener('click', () => ctx.navigate('turn'));
     topbar.querySelector('[data-undo-btn]').addEventListener('click', () => ctx.dispatch({ type: 'UNDO' }));
     el.appendChild(topbar);
@@ -54,86 +52,80 @@ function mount(root, ctx) {
     const pots = computeSidePots(state.players);
     const potTotal = pots.reduce((s, p) => s + p.amount, 0);
 
-    const potBlock = document.createElement('div');
-    potBlock.className = 'overview__pot';
-    potBlock.innerHTML = `
-      <div class="overview__pot-label">Pot</div>
-      <div class="overview__pot-value">${formatMoney(potTotal)}</div>
-      ${pots.length > 1 ? `<div class="overview__side-pots">${pots.map((p, i) => `${i === 0 ? 'Main' : `Side ${i}`}: ${formatMoney(p.amount)}`).join(' &nbsp;·&nbsp; ')}</div>` : ''}
+    const table = document.createElement('div');
+    table.className = `table ${state.players.length > 7 ? 'table--full' : ''}`;
+    table.innerHTML = `
+      <div class="table__felt"></div>
+      <div class="table__center">
+        <div class="table__note">${tableNote(state, contenders)}</div>
+        ${street ? `<div class="table__pot">${formatMoney(potTotal)}</div>` : ''}
+        ${pots.length > 1 ? `<div class="table__side-pots">${pots.map((p, i) => `<span>${i === 0 ? 'Main' : `Side ${i}`} ${formatMoney(p.amount)}</span>`).join('')}</div>` : ''}
+      </div>
     `;
-    el.appendChild(potBlock);
-
-    const { sbIndex, bbIndex } = computeBlindSeats(state.players, state.table.dealerButtonIndex);
-
-    const grid = document.createElement('div');
-    grid.className = 'overview__grid scroll-y';
+    const n = state.players.length;
     state.players.forEach((p, idx) => {
-      const card = document.createElement('div');
-      card.className = 'player-card';
-      if (idx === state.table.currentPlayerIndex && !state.table.bettingClosed && p.status === 'active') card.classList.add('is-current');
-      if (p.status === 'folded') card.classList.add('is-folded');
-      if (p.status === 'out') card.classList.add('is-out');
-
-      const badges = [];
-      if (idx === state.table.dealerButtonIndex) badges.push('<span class="badge badge--dealer">D</span>');
-      if (idx === sbIndex) badges.push('<span class="badge badge--sb">SB</span>');
-      if (idx === bbIndex) badges.push('<span class="badge badge--bb">BB</span>');
-      if (p.status === 'folded') badges.push('<span class="badge badge--folded">Folded</span>');
-      if (p.status === 'all-in') badges.push('<span class="badge badge--allin">All-in</span>');
-      if (p.status === 'out') badges.push('<span class="badge badge--out">Out</span>');
-
-      card.innerHTML = `
-        <div class="player-card__head">
-          <div class="avatar player-card__avatar" style="background:${p.colorTag}">${p.avatarInitials}</div>
-          <div>
-            <div class="player-card__name" style="color:${p.colorTag}">${escapeHtml(p.name)}</div>
-            <div class="player-card__badges">${badges.join('')}</div>
-          </div>
-        </div>
-        <div class="player-card__stack">${formatMoney(p.stack)}</div>
-        ${p.currentBet > 0 ? `<div class="player-card__bet">Bet ${formatMoney(p.currentBet)}</div>` : ''}
+      // Seats run clockwise from the bottom, in playing order.
+      const angle = Math.PI / 2 + (idx / n) * Math.PI * 2;
+      const { tone, label } = playerStatus(state, idx);
+      const seat = document.createElement('div');
+      seat.className = `seat seat--${tone}`;
+      seat.style.setProperty('--x', Math.cos(angle).toFixed(3));
+      seat.style.setProperty('--y', Math.sin(angle).toFixed(3));
+      seat.innerHTML = `
+        <div class="seat__face">${avatarHtml(p, { mood: moodFor(p), live: tone === 'now' })}<div class="seat__badges">${seatBadges(state, idx)}</div></div>
+        <div class="seat__name">${escapeHtml(p.name)}</div>
+        <div class="seat__stack">${formatMoney(p.stack)}</div>
+        ${street ? `<span class="status status--${tone}">${label}</span>` : ''}
       `;
-      grid.appendChild(card);
+      table.appendChild(seat);
     });
-    el.appendChild(grid);
+    const main = document.createElement('div');
+    main.className = 'overview__main';
+    main.appendChild(table);
+    el.appendChild(main);
 
     const toolbar = document.createElement('div');
     toolbar.className = 'overview__toolbar';
-    el.appendChild(toolbar);
+    main.appendChild(toolbar);
 
-    const handInProgress = potTotal > 0 || state.players.some((p) => p.currentBet > 0);
-
-    if (!handInProgress) {
+    if (!street) {
+      const canDeal = state.players.filter((p) => p.status !== 'out').length >= 2;
       const startBtn = document.createElement('button');
       startBtn.className = 'btn btn--primary overview__toolbar-full';
-      startBtn.textContent = '▶ Start Next Hand';
+      startBtn.textContent = canDeal ? 'Deal next hand' : 'Not enough players';
+      startBtn.disabled = !canDeal;
       startBtn.addEventListener('click', () => {
         ctx.dispatch({ type: 'START_HAND', payload: {} });
-        ctx.navigate('handoff');
+        goToNextPlayer();
       });
       toolbar.appendChild(startBtn);
     } else {
-      const nextStreetBtn = document.createElement('button');
-      nextStreetBtn.className = 'btn';
-      nextStreetBtn.textContent = 'Next Street ▸';
-      nextStreetBtn.addEventListener('click', () => {
-        ctx.dispatch({ type: 'END_BETTING_ROUND' });
-        ctx.navigate('handoff');
-      });
+      // Streets advance on their own once everyone has acted; this is the
+      // manual override for when the table agrees to move on.
+      const upcoming = bettingClosed ? null : PN.nextStreet(street);
+      if (upcoming) {
+        const skipBtn = document.createElement('button');
+        skipBtn.className = 'btn';
+        skipBtn.textContent = `Skip to ${PN.STREET_LABELS[upcoming].toLowerCase()}`;
+        skipBtn.addEventListener('click', () => {
+          ctx.dispatch({ type: 'END_BETTING_ROUND' });
+          goToNextPlayer();
+        });
+        toolbar.appendChild(skipBtn);
+      }
 
       const awardBtn = document.createElement('button');
-      awardBtn.className = 'btn btn--primary';
-      awardBtn.textContent = 'Award Pot';
+      awardBtn.className = `btn ${bettingClosed ? 'btn--primary btn--lg' : ''} ${upcoming ? '' : 'overview__toolbar-full'}`;
+      awardBtn.textContent = 'Award the pot';
       awardBtn.addEventListener('click', () => openAwardSheet(state, pots));
 
-      toolbar.appendChild(nextStreetBtn);
       toolbar.appendChild(awardBtn);
     }
 
     if (state.meta.mode === 'cash') {
       const rebuyBtn = document.createElement('button');
       rebuyBtn.className = 'btn btn--ghost';
-      rebuyBtn.textContent = '+ Rebuy';
+      rebuyBtn.textContent = 'Rebuy';
       rebuyBtn.addEventListener('click', () => openRebuySheet(state));
       toolbar.appendChild(rebuyBtn);
     }
@@ -145,13 +137,25 @@ function mount(root, ctx) {
     toolbar.appendChild(historyBtn);
 
     const endBtn = document.createElement('button');
-    endBtn.className = 'btn btn--danger overview__toolbar-full';
-    endBtn.textContent = 'End Session';
+    endBtn.className = `btn btn--ghost btn--quiet-danger ${state.meta.mode === 'cash' ? 'overview__toolbar-full' : ''}`;
+    endBtn.textContent = 'End session';
     endBtn.addEventListener('click', () => {
       const ok = window.confirm('End the session and save final results? This cannot be undone.');
       if (ok) ctx.navigate('summary');
     });
     toolbar.appendChild(endBtn);
+  }
+
+  function goToNextPlayer() {
+    ctx.navigate(ctx.store.getState().table.bettingClosed ? 'overview' : 'handoff');
+  }
+
+  function tableNote(state, contenders) {
+    const { street, bettingClosed } = state.table;
+    if (!street) return 'Shuffle up and deal';
+    if (!bettingClosed) return 'Pot';
+    if (contenders.length === 1) return `${escapeHtml(contenders[0].name)} takes it`;
+    return street === 'river' ? 'Showdown! Who won?' : 'All-in! Deal the rest';
   }
 
   function openAwardSheet(state, pots) {
@@ -163,25 +167,17 @@ function mount(root, ctx) {
     const minChipUnit = Math.min(...state.settings.chipDenominations.map((d) => d.value), 1);
     const potTotal = pots.reduce((s, p) => s + p.amount, 0);
 
-    const overlay = document.createElement('div');
-    overlay.className = 'award-panel';
-    overlay.innerHTML = `
-      <div class="award-panel__sheet">
-        <div class="award-panel__header">
-          <div class="award-panel__trophy">🏆</div>
-          <div>
-            <div class="award-panel__title">Award the Pot</div>
-            <div class="award-panel__subtitle">Hand #${state.table.handNumber} &middot; ${formatMoney(potTotal)} total</div>
-          </div>
-        </div>
-        <div data-pots></div>
-        <div class="raise-panel__confirm-row" style="margin-top:0.8rem">
-          <button class="btn btn--ghost" data-cancel>Cancel</button>
-          <button class="btn btn--primary btn--lg" data-confirm disabled>Confirm Award</button>
-        </div>
-      </div>
+    const sheet = openSheet({
+      title: 'Who won?',
+      subtitle: `Hand ${state.table.handNumber} · ${formatMoney(potTotal)} in the pot`,
+      className: 'sheet--award',
+      onClose: () => ctx.scheduleOverviewAutoRevert(),
+    });
+    const overlay = sheet.el;
+    sheet.body.innerHTML = `
+      <div data-pots></div>
+      <button class="btn btn--primary btn--lg btn--block" data-confirm disabled>Hand over the chips</button>
     `;
-    document.body.appendChild(overlay);
 
     const potsHost = overlay.querySelector('[data-pots]');
     const confirmBtn = overlay.querySelector('[data-confirm]');
@@ -199,7 +195,7 @@ function mount(root, ctx) {
       header.appendChild(chipsHost);
       const headText = document.createElement('div');
       headText.innerHTML = `
-        <div class="pot-block__title">${pot.id === 'main' ? 'Main Pot' : `Side Pot ${pot.id.replace('side', '')}`}</div>
+        <div class="pot-block__title">${pot.id === 'main' ? 'Main pot' : `Side pot ${pot.id.replace('side', '')}`}</div>
         <div class="pot-block__amount">${formatMoney(pot.amount)}</div>
       `;
       header.appendChild(headText);
@@ -211,18 +207,17 @@ function mount(root, ctx) {
         const p = state.players.find((pp) => pp.id === pid);
         const card = document.createElement('button');
         card.type = 'button';
-        card.className = 'winner-card' + (selections.get(pot.id).has(pid) ? ' selected' : '');
-        card.innerHTML = `
-          <div class="winner-card__avatar-wrap" style="--player-color:${p.colorTag}">
-            <div class="avatar winner-card__avatar" style="background:${p.colorTag}">${p.avatarInitials}</div>
-            <div class="winner-card__check">✓</div>
-          </div>
-          <div class="winner-card__name" style="color:${p.colorTag}">${escapeHtml(p.name)}</div>
-        `;
+        card.className = 'winner-card';
+        const draw = () => {
+          const won = selections.get(pot.id).has(pid);
+          card.setAttribute('aria-pressed', String(won));
+          card.innerHTML = `${avatarHtml(p, { mood: won ? 'joy' : null })}<span>${escapeHtml(p.name)}</span>`;
+        };
+        draw();
         card.addEventListener('click', () => {
           const set = selections.get(pot.id);
           if (set.has(pid)) set.delete(pid); else set.add(pid);
-          card.classList.toggle('selected');
+          draw();
           updatePreview();
           updateConfirmState();
         });
@@ -264,10 +259,6 @@ function mount(root, ctx) {
     updatePreview();
     updateConfirmState();
 
-    overlay.querySelector('[data-cancel]').addEventListener('click', () => {
-      overlay.remove();
-      ctx.scheduleOverviewAutoRevert();
-    });
     confirmBtn.addEventListener('click', () => {
       if (confirmBtn.disabled) return;
       const awards = pots.map((pot) => {
@@ -277,15 +268,14 @@ function mount(root, ctx) {
       });
 
       const winningColors = [...new Set(awards.flatMap((a) => a.winners.map((w) => state.players.find((p) => p.id === w.playerId)?.colorTag)))].filter(Boolean);
-      overlay.querySelectorAll('.winner-card.selected').forEach((c) => c.classList.add('winner-card--celebrate'));
+      overlay.querySelectorAll('.winner-card[aria-pressed="true"]').forEach((c) => c.classList.add('winner-card--celebrate'));
       burstConfetti(overlay, winningColors.length ? winningColors : CONFETTI_COLORS);
       playAwardChime();
       vibrate([20, 30, 20, 30, 60]);
       confirmBtn.disabled = true;
-      overlay.querySelector('[data-cancel]').disabled = true;
 
       ctx.dispatch({ type: 'AWARD_POT', payload: { awards } });
-      setTimeout(() => overlay.remove(), 900);
+      setTimeout(sheet.close, 900);
     });
   }
 
@@ -305,38 +295,25 @@ function mount(root, ctx) {
 
   function openRebuySheet(state) {
     ctx.clearOverviewIdleTimer();
-    const overlay = document.createElement('div');
-    overlay.className = 'amount-sheet';
-    overlay.innerHTML = `<div class="amount-sheet__body">
-      <h3 style="margin-bottom:0.8rem">Rebuy</h3>
+    const sheet = openSheet({ title: 'Rebuy', onClose: () => ctx.scheduleOverviewAutoRevert() });
+    const overlay = sheet.body;
+    overlay.innerHTML = `
       <div class="field">
-        <label>Player</label>
-        <select data-player>${state.players.filter((p) => p.status !== 'folded').map((p) => `<option value="${p.id}">${escapeHtml(p.name)}${p.status === 'out' ? ' (out)' : ''}</option>`).join('')}</select>
+        <label for="rebuy-player">Player</label>
+        <select id="rebuy-player" data-player>${state.players.filter((p) => p.status !== 'folded').map((p) => `<option value="${p.id}">${escapeHtml(p.name)}${p.status === 'out' ? ' (out)' : ''}</option>`).join('')}</select>
       </div>
       <div class="field">
-        <label>Rebuy amount</label>
-        <input type="number" min="1" step="1" value="${state.players[0]?.totalBuyIns || 500}" data-amount />
+        <label for="rebuy-amount">Chips</label>
+        <input id="rebuy-amount" type="number" inputmode="numeric" min="1" step="1" value="${state.players[0]?.initialStack || 500}" data-amount />
       </div>
-      <div class="raise-panel__confirm-row">
-        <button class="btn btn--ghost" data-cancel>Cancel</button>
-        <button class="btn btn--primary" data-confirm>Confirm Rebuy</button>
-      </div>
-    </div>`;
-    document.body.appendChild(overlay);
-    overlay.querySelector('[data-cancel]').addEventListener('click', () => { overlay.remove(); ctx.scheduleOverviewAutoRevert(); });
+      <button class="btn btn--primary btn--lg btn--block" data-confirm>Add chips</button>`;
     overlay.querySelector('[data-confirm]').addEventListener('click', () => {
       const playerId = overlay.querySelector('[data-player]').value;
       const amount = Number(overlay.querySelector('[data-amount]').value) || 0;
       if (amount <= 0) return;
       ctx.dispatch({ type: 'REBUY', payload: { playerId, amount } });
-      overlay.remove();
+      sheet.close();
     });
-  }
-
-  function escapeHtml(s) {
-    const div = document.createElement('div');
-    div.textContent = s;
-    return div.innerHTML;
   }
 
   render();
