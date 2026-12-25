@@ -4,7 +4,6 @@ const DEFAULT_CHIP_DENOMINATIONS = PN.DEFAULT_CHIP_DENOMINATIONS;
 const renderChipStack = PN.renderChipStack;
 const { escapeHtml, icon, avatarHtml, randomAvatar, openAvatarEditor } = PN;
 
-const STEPS = ['Players', 'Chips', 'Rules'];
 
 function paletteColor(i) {
   return PLAYER_PALETTE[i % PLAYER_PALETTE.length];
@@ -21,12 +20,13 @@ function newPlayer(existing) {
   };
 }
 
-function makeDefaultWizard() {
-  const first = newPlayer([]);
+function makeDefaultWizard(profile) {
+  const first = { ...newPlayer([]), ...profile };
   return {
     step: 0,
     players: [first, newPlayer([first])],
     chipDenominations: DEFAULT_CHIP_DENOMINATIONS.map((d) => ({ ...d })),
+    startingStack: 500, // online: the same for everyone
     buyInAmount: 20,
     mode: 'cash',
     cash: { smallBlind: 1, bigBlind: 2 },
@@ -43,7 +43,11 @@ function makeDefaultWizard() {
 }
 
 function mount(root, ctx) {
-  const wizard = makeDefaultWizard();
+  // Online, players set themselves up on their own phone.
+  const { online } = ctx.params;
+  const STEPS = online ? ['Chips', 'Rules'] : ['Players', 'Chips', 'Rules'];
+  const RENDER = { Players: renderPlayersStep, Chips: renderChipsStep, Rules: renderRulesStep };
+  const wizard = makeDefaultWizard(ctx.persistence.loadProfile());
 
   const el = document.createElement('div');
   el.className = 'setup';
@@ -64,9 +68,7 @@ function mount(root, ctx) {
   function renderStep() {
     stepsEl.innerHTML = STEPS.map((s, i) => `<li class="${i < wizard.step ? 'done' : ''}" ${i === wizard.step ? 'aria-current="step"' : ''}>${s}</li>`).join('');
     body.scrollTop = 0;
-    if (wizard.step === 0) renderPlayersStep();
-    else if (wizard.step === 1) renderChipsStep();
-    else renderRulesStep();
+    RENDER[STEPS[wizard.step]]();
     renderFooter();
   }
 
@@ -149,9 +151,8 @@ function mount(root, ctx) {
       renderChipsStep();
     });
 
-    const avgStack = wizard.players.length
-      ? wizard.players.reduce((s, p) => s + (p.startingStack || 0), 0) / wizard.players.length
-      : 500;
+    const avgStack = online ? wizard.startingStack
+      : wizard.players.reduce((s, p) => s + (p.startingStack || 0), 0) / wizard.players.length;
     const preview = body.querySelector('[data-preview]');
     preview.appendChild(renderChipStack(avgStack, wizard.chipDenominations, { compact: false }));
   }
@@ -164,6 +165,10 @@ function mount(root, ctx) {
         <button data-mode="cash" aria-pressed="${wizard.mode === 'cash'}">Cash game</button>
         <button data-mode="tournament" aria-pressed="${wizard.mode === 'tournament'}">Tournament</button>
       </div>
+      ${online ? `<div class="field">
+        <label>Chips each player starts with</label>
+        <input type="number" inputmode="numeric" min="1" step="1" value="${wizard.startingStack}" data-stack />
+      </div>` : ''}
       <div class="field">
         <label>Buy-in amount ($ per starting stack)</label>
         <input type="number" min="0" step="0.01" value="${wizard.buyInAmount}" data-buyin />
@@ -184,6 +189,7 @@ function mount(root, ctx) {
     el.querySelectorAll('[data-mode-toggle] button').forEach((btn) => {
       btn.addEventListener('click', () => { wizard.mode = btn.dataset.mode; renderRulesStep(); });
     });
+    body.querySelector('[data-stack]')?.addEventListener('input', (e) => { wizard.startingStack = Math.max(1, Math.round(Number(e.target.value)) || 1); });
     body.querySelector('[data-buyin]').addEventListener('input', (e) => { wizard.buyInAmount = Number(e.target.value) || 0; });
     body.querySelector('[data-sb]').addEventListener('input', (e) => {
       const v = Number(e.target.value) || 0;
@@ -262,11 +268,15 @@ function mount(root, ctx) {
   // ---------------- Footer / navigation ----------------
   function renderFooter() {
     footer.innerHTML = '';
-    if (wizard.step > 0) {
+    {
       const back = document.createElement('button');
       back.className = 'btn btn--lg';
       back.textContent = 'Back';
-      back.addEventListener('click', () => { wizard.step -= 1; renderStep(); });
+      back.addEventListener('click', () => {
+        if (wizard.step === 0) { ctx.navigate('home'); return; }
+        wizard.step -= 1;
+        renderStep();
+      });
       footer.appendChild(back);
     }
     if (wizard.step < STEPS.length - 1) {
@@ -274,7 +284,7 @@ function mount(root, ctx) {
       next.className = 'btn btn--primary btn--lg';
       next.textContent = 'Next';
       next.addEventListener('click', () => {
-        if (wizard.step === 0) {
+        if (!online && wizard.step === 0) {
           wizard.players.forEach((p, i) => { if (!p.name.trim()) p.name = `Player ${i + 1}`; });
         }
         wizard.step += 1;
@@ -284,13 +294,18 @@ function mount(root, ctx) {
     } else {
       const start = document.createElement('button');
       start.className = 'btn btn--primary btn--lg';
-      start.textContent = 'Deal the first hand';
+      start.textContent = online ? 'Open the table' : 'Deal the first hand';
       start.addEventListener('click', startGame);
       footer.appendChild(start);
     }
   }
 
   function startGame() {
+    if (online) {
+      const { startingStack, mode, buyInAmount, cash, tournament, chipDenominations } = wizard;
+      ctx.openTable({ startingStack, mode, buyInAmount, cash, tournament, chipDenominations });
+      return;
+    }
     wizard.players.forEach((p) => {
       ctx.dispatch({
         type: 'ADD_PLAYER',

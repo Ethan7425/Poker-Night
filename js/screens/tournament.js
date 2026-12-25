@@ -21,7 +21,7 @@ function mountBlindTimer(container, ctx) {
   el.className = 'blind-timer';
   container.appendChild(el);
 
-  let advanced = false;
+  let advancedFrom = -1; // level this phone already moved on from
 
   function tick() {
     const s = ctx.store.getState();
@@ -40,8 +40,8 @@ function mountBlindTimer(container, ctx) {
       <div class="blind-timer__clock${remaining <= 30000 ? ' low' : ''}">${formatClock(remaining)}</div>
     `;
 
-    if (remaining <= 0 && !advanced && t.levelTimer.running) {
-      advanced = true;
+    if (remaining <= 0 && advancedFrom !== t.currentLevelIndex && t.levelTimer.running) {
+      advancedFrom = t.currentLevelIndex;
       playBlindLevelUp();
       vibrate([60, 40, 60, 40, 120]);
       ctx.dispatch({ type: 'ADVANCE_BLIND_LEVEL' });

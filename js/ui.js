@@ -11,6 +11,7 @@ const ICONS = {
   undo: '<path d="M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10h-2"/>',
   table: '<rect x="3" y="7" width="18" height="10" rx="5"/><path d="M8 3.5h.01M16 3.5h.01M8 20.5h.01M16 20.5h.01"/>',
   list: '<circle cx="5" cy="6" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="5" cy="18" r="1.6"/><path d="M10.5 6H20M10.5 12H20M10.5 18H20"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   dice: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h.01M15 15h.01M15 9h.01M9 15h.01"/>',
   pencil: '<path d="M4 20l1-4L16 5l3 3L8 19z"/>',
 };

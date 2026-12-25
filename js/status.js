@@ -5,6 +5,8 @@ const { formatMoney, escapeHtml, avatarHtml, moodFor } = PN;
 
 const STREET_LABELS = { preflop: 'Pre-flop', flop: 'Flop', turn: 'Turn', river: 'River' };
 
+const DEAL_TEXT = { flop: 'Deal the flop: 3 cards', turn: 'Deal the turn: 1 card', river: 'Deal the river: 1 card' };
+
 const ACTION_TEXT = {
   SB: (n) => `Small blind ${n}`,
   BB: (n) => `Big blind ${n}`,
@@ -18,6 +20,14 @@ const ACTION_TEXT = {
 
 function actionLabel(type, amount) {
   return ACTION_TEXT[type] ? ACTION_TEXT[type](formatMoney(amount || 0)) : '';
+}
+
+// Same information squeezed under a small avatar, for crowded tables.
+function shortStatus(state, idx) {
+  const { tone } = playerStatus(state, idx);
+  const p = state.players[idx];
+  const amount = formatMoney(p.currentBet);
+  return { raise: `↑ ${amount}`, call: p.currentBet ? amount : 'Check', allin: 'All-in', fold: 'Fold', now: '· · ·' }[tone] || '';
 }
 
 // { tone, label } for a seat. Tones map to .status--<tone> in the CSS.
@@ -103,6 +113,8 @@ function openStatusSheet(state, { onClose } = {}) {
 }
 
 PN.STREET_LABELS = STREET_LABELS;
+PN.DEAL_TEXT = DEAL_TEXT;
+PN.shortStatus = shortStatus;
 PN.playerStatus = playerStatus;
 PN.actionLabel = actionLabel;
 PN.seatBadges = seatBadges;

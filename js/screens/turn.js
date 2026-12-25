@@ -3,10 +3,7 @@ const renderChipStack = PN.renderChipStack;
 const createChipEl = PN.createChipEl;
 const breakdownStack = PN.breakdownStack;
 const formatMoney = PN.formatMoney;
-const roundToChipUnit = PN.roundToChipUnit;
-const getActiveBlinds = PN.getActiveBlinds;
-const computeMinRaiseTo = PN.computeMinRaiseTo;
-const computePotSizedRaiseTo = PN.computePotSizedRaiseTo;
+const getBetLimits = PN.getBetLimits;
 const playCheckChime = PN.playCheckChime;
 const playRaiseChime = PN.playRaiseChime;
 const playFoldChime = PN.playFoldChime;
@@ -181,18 +178,8 @@ function mount(root, ctx) {
   }
 
   function openRaisePanel(actions, state, player) {
-    const isBet = state.table.currentRoundHighestBet === 0;
-    const blinds = getActiveBlinds(state);
     const denominations = [...state.settings.chipDenominations].sort((a, b) => a.value - b.value);
-    const alreadyIn = player.currentBet;
-    const maxTo = player.currentBet + player.stack;
-    // Legal min-raise per hold'em rules (big blind for a first bet, previous
-    // bet/raise size otherwise), rounded up to an amount actually payable
-    // with the chips on the table — never below the true minimum.
-    const rawMinTo = isBet ? Math.max(blinds.big, 1) : computeMinRaiseTo(state);
-    const minTo = Math.min(maxTo, roundToChipUnit(rawMinTo, denominations, 'up'));
-    const rawPotTo = computePotSizedRaiseTo(state, player.id);
-    const potTo = Math.min(maxTo, Math.max(minTo, roundToChipUnit(rawPotTo, denominations, 'nearest')));
+    const { isBet, alreadyIn, minTo, potTo, maxTo } = getBetLimits(state, player);
     const maxAdd = maxTo - alreadyIn;
 
     let addedAmount = 0;

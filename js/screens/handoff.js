@@ -15,8 +15,6 @@ const LINES = [
   'Two seven is a lifestyle.',
 ];
 
-const DEAL_TEXT = { flop: 'Deal the flop: 3 cards', turn: 'Deal the turn: 1 card', river: 'Deal the river: 1 card' };
-
 function mount(root, ctx) {
   const { state } = ctx;
   const player = state.players[state.table.currentPlayerIndex];
@@ -33,7 +31,7 @@ function mount(root, ctx) {
   el.style.setProperty('--player', player.colorTag);
   const toCall = Math.max(0, state.table.currentRoundHighestBet - player.currentBet);
   const streetJustStarted = state.players.every((p) => !p.hasActed);
-  const deal = streetJustStarted ? DEAL_TEXT[state.table.street] : null;
+  const deal = streetJustStarted ? PN.DEAL_TEXT[state.table.street] : null;
 
   el.innerHTML = `
     <div class="topbar">

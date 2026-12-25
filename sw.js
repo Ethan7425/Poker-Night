@@ -1,11 +1,18 @@
-// App-shell cache so the banker screen keeps working with no signal at the
-// table. Cache-first for everything we ship; bump CACHE_NAME to invalidate.
-const CACHE_NAME = 'poker-night-v5';
+// App-shell cache so the one-phone game keeps working with no signal.
+// Network first: at an online table every phone must run the same version.
+// The cache answers when the network fails or takes too long.
+const CACHE_NAME = 'poker-night-v6';
+const SLOW_MS = 3000;
 const SHELL_FILES = [
   './',
   './index.html',
   './manifest.json',
   './css/style.css',
+  './js/vendor/firebase-app-compat.js',
+  './js/vendor/firebase-database-compat.js',
+  './js/vendor/three.min.js',
+  './js/vendor/qrcode.js',
+  './js/config.js',
   './js/state.js',
   './js/chips.js',
   './js/ui.js',
@@ -16,8 +23,14 @@ const SHELL_FILES = [
   './js/reducer.js',
   './js/store.js',
   './js/persistence.js',
+  './js/net.js',
+  './js/chips3d.js',
   './js/screens/tournament.js',
+  './js/screens/home.js',
+  './js/screens/profile.js',
   './js/screens/setup.js',
+  './js/screens/lobby.js',
+  './js/screens/live.js',
   './js/screens/handoff.js',
   './js/screens/turn.js',
   './js/screens/overview.js',
@@ -53,17 +66,23 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+  const { request } = event;
+  // Never touch the database connection, only our own files.
+  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+
+  const fromNetwork = fetch(request).then((response) => {
+    if (response.status === 200) {
+      const copy = response.clone();
+      event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)));
+    }
+    return response;
+  });
+  const fromCache = () => caches.match(request, { ignoreSearch: true });
+
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request).then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return response;
-      }).catch(() => cached);
-    }),
+    Promise.race([
+      fromNetwork,
+      new Promise((resolve) => { setTimeout(() => fromCache().then((hit) => hit && resolve(hit)), SLOW_MS); }),
+    ]).catch(() => fromCache().then((hit) => hit || Response.error())),
   );
 });

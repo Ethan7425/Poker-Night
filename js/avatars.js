@@ -260,23 +260,19 @@ const TABS = [
 ];
 
 // Edits `player.avatar` and `player.colorTag` in place.
-function openAvatarEditor(player, { title, onDone }) {
+function mountAvatarEditor(root, player) {
   let tab = 'character';
-  const sheet = PN.openSheet({ title, className: 'sheet--avatar', onClose: onDone });
-  sheet.body.innerHTML = `
+  root.innerHTML = `
     <div class="av-editor__preview" data-preview></div>
     <div class="segmented" data-tabs>${TABS.map((t) => `<button type="button" data-tab="${t.part}">${t.label}</button>`).join('')}</div>
     <div class="av-editor__options" data-options></div>
-    <div class="btn-row">
-      <button class="btn" data-shuffle>${PN.icon('dice')} Shuffle</button>
-      <button class="btn btn--primary" data-done>Looks good</button>
-    </div>
+    <button type="button" class="btn btn--block" data-shuffle>${PN.icon('dice')} Shuffle</button>
   `;
-  const $ = (sel) => sheet.body.querySelector(sel);
+  const $ = (sel) => root.querySelector(sel);
 
   function render() {
     $('[data-preview]').innerHTML = `${avatarHtml(player, { live: true })}<div class="av-editor__title">${CHARACTERS[player.avatar.character].label}</div>`;
-    sheet.body.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
+    root.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
     const host = $('[data-options]');
     if (tab === 'color') {
       host.innerHTML = PN.PLAYER_PALETTE.map((c, i) => `
@@ -298,16 +294,27 @@ function openAvatarEditor(player, { title, onDone }) {
     }));
   }
 
-  sheet.body.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; render(); }));
+  root.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; render(); }));
   $('[data-shuffle]').addEventListener('click', () => { player.avatar = randomAvatar([player.avatar.character]); render(); });
-  $('[data-done]').addEventListener('click', sheet.close);
   render();
+}
+
+function openAvatarEditor(player, { title, onDone }) {
+  const sheet = PN.openSheet({ title, className: 'sheet--avatar', onClose: onDone });
+  mountAvatarEditor(sheet.body, player);
+  const done = document.createElement('button');
+  done.className = 'btn btn--primary btn--block';
+  done.dataset.done = '';
+  done.textContent = 'Looks good';
+  done.addEventListener('click', sheet.close);
+  sheet.body.appendChild(done);
 }
 
 PN.randomAvatar = randomAvatar;
 PN.defaultAvatar = defaultAvatar;
 PN.avatarHtml = avatarHtml;
 PN.moodFor = moodFor;
+PN.mountAvatarEditor = mountAvatarEditor;
 PN.openAvatarEditor = openAvatarEditor;
 
 })(window.PN = window.PN || {});

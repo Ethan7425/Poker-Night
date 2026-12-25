@@ -77,9 +77,9 @@ function createInitialState() {
   };
 }
 
-function createPlayer({ name, colorTag, startingStack, avatar }) {
+function createPlayer({ id, name, colorTag, startingStack, avatar }) {
   return {
-    id: nextId('p'),
+    id: id || nextId('p'), // online, the id of the phone sitting there
     name,
     colorTag,
     avatar, // { character, eyes, mouth, hat }, see avatars.js

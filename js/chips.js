@@ -109,6 +109,55 @@ function roundToChipUnit(amount, denominations, direction = 'nearest') {
   return Math.round(amount / unit) * unit;
 }
 
+// ---- piles as { [value]: count } ----
+
+// Splits an amount into a nice playable pile: about `small` of every low chip
+// first, the rest in the biggest ones. (breakdownStack gives the fewest chips.)
+function spreadStack(amount, denominations, small = 5) {
+  const desc = [...denominations].filter((d) => d.value > 0).sort((a, b) => b.value - a.value);
+  const counts = {};
+  let left = Math.round(amount);
+  desc.forEach((d, i) => {
+    const keep = desc.slice(i + 1).reduce((s, x) => s + x.value * small, 0);
+    const last = i === desc.length - 1;
+    const n = last ? Math.ceil(left / d.value) : Math.max(0, Math.floor((left - keep) / d.value));
+    if (n > 0) counts[d.value] = n;
+    left -= n * d.value;
+  });
+  return counts;
+}
+
+function countValue(values) {
+  const counts = {};
+  values.forEach((v) => { counts[v] = (counts[v] || 0) + 1; });
+  return counts;
+}
+
+// a + sign * b, or null if that would leave a negative count.
+function addChips(a, b, sign = 1) {
+  const out = { ...a };
+  for (const [v, n] of Object.entries(b)) {
+    out[v] = (out[v] || 0) + sign * n;
+    if (out[v] < 0) return null;
+  }
+  return out;
+}
+
+// The chips from `counts` that make exactly `amount`, or null.
+function takeChips(counts, amount) {
+  const taken = {};
+  let left = amount;
+  Object.keys(counts).map(Number).sort((a, b) => b - a).forEach((v) => {
+    const n = Math.min(counts[v], Math.floor(left / v));
+    if (n > 0) { taken[v] = n; left -= n * v; }
+  });
+  return left === 0 ? taken : null;
+}
+
+PN.spreadStack = spreadStack;
+PN.countValue = countValue;
+PN.addChips = addChips;
+PN.takeChips = takeChips;
 PN.smallestChipValue = smallestChipValue;
 PN.roundToChipUnit = roundToChipUnit;
 

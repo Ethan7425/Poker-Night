@@ -4,6 +4,7 @@
 
 const ACTIVE_GAME_KEY = 'pokerNight.activeGame.v1';
 const SESSIONS_KEY = 'pokerNight.sessions.v1';
+const PROFILE_KEY = 'pokerNight.profile.v1';
 const DEBOUNCE_MS = 300;
 let saveTimer = null;
 
@@ -45,11 +46,25 @@ function loadSessions() {
   }
 }
 
+// Safe to call more than once for the same session.
 function archiveSession(state) {
   const sessions = loadSessions();
+  if (sessions.some((s) => s.sessionId === state.meta.sessionId)) return;
   sessions.push(buildSessionSummary(state));
   localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
-  clearActiveGame();
+}
+
+// Who you are on this phone: { name, avatar, colorTag }.
+function loadProfile() {
+  try {
+    return JSON.parse(localStorage.getItem(PROFILE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function saveProfile(profile) {
+  localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
 }
 
 function migrate(parsed) {
@@ -89,6 +104,6 @@ function buildSessionSummary(state) {
   };
 }
 
-PN.persistence = { load, save, saveImmediate, clearActiveGame, loadSessions, archiveSession };
+PN.persistence = { load, save, saveImmediate, clearActiveGame, loadSessions, archiveSession, loadProfile, saveProfile };
 
 })(window.PN = window.PN || {});

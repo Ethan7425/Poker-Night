@@ -28,6 +28,7 @@ function mount(root, ctx) {
   // Session" already asked for confirmation) — archive immediately so the
   // result is never in a confusing not-yet-saved limbo state.
   ctx.persistence.archiveSession(state);
+  if (!ctx.online) ctx.persistence.clearActiveGame();
 
   function renderCurrentSession() {
     el.innerHTML = `
@@ -77,11 +78,12 @@ function mount(root, ctx) {
 
     const newGameBtn = document.createElement('button');
     newGameBtn.className = 'btn btn--primary btn--block btn--lg';
-    newGameBtn.textContent = 'New game';
+    newGameBtn.textContent = 'Back to the start';
     newGameBtn.addEventListener('click', () => {
+      if (ctx.online) { ctx.leaveTable(); return; }
       // Navigate away first so the reset (which fires a store notification)
       // never re-renders this now-stale summary screen against fresh state.
-      ctx.navigate('setup');
+      ctx.navigate('home');
       ctx.dispatch({ type: 'RESET_GAME' });
     });
     actions.appendChild(newGameBtn);

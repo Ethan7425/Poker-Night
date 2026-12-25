@@ -128,6 +128,21 @@ function computeMinRaiseTo(state) {
   return state.table.currentRoundHighestBet + state.table.minRaiseIncrement;
 }
 
+// Everything a bet needs to respect, as totals for this betting round. The
+// minimum follows hold'em rules, rounded up to what the chips can pay.
+function getBetLimits(state, player) {
+  const denominations = state.settings.chipDenominations;
+  const highest = state.table.currentRoundHighestBet;
+  const isBet = highest === 0;
+  const alreadyIn = player.currentBet;
+  const maxTo = alreadyIn + player.stack;
+  const rawMin = isBet ? Math.max(getActiveBlinds(state).big, 1) : computeMinRaiseTo(state);
+  const minTo = Math.min(maxTo, PN.roundToChipUnit(rawMin, denominations, 'up'));
+  const rawPot = computePotSizedRaiseTo(state, player.id);
+  const potTo = Math.min(maxTo, Math.max(minTo, PN.roundToChipUnit(rawPot, denominations, 'nearest')));
+  return { highest, isBet, alreadyIn, minTo, potTo, maxTo };
+}
+
 // ---- immutable update helpers ----
 
 function updatePlayer(state, playerId, patch) {
@@ -219,7 +234,12 @@ function applyPostBlinds(state) {
 function reducer(state, action) {
   switch (action.type) {
     case 'ADD_PLAYER': {
-      const player = { ...createPlayer(action.payload), seatIndex: state.players.length };
+      const player = {
+        ...createPlayer(action.payload),
+        seatIndex: state.players.length,
+        // Someone who sits down mid-hand waits for the next deal.
+        ...(state.table.street ? { status: 'sitting-out' } : {}),
+      };
       return { ...state, players: [...state.players, player] };
     }
 
@@ -253,6 +273,7 @@ function reducer(state, action) {
           street: STREETS[0],
         },
         pot: { main: 0, sidePots: [] },
+        actionHistory: [], // only the current hand is ever shown
       };
 
       const postBlinds = applyPostBlinds(next);
@@ -539,6 +560,16 @@ function reducer(state, action) {
       };
     }
 
+    case 'END_SESSION': {
+      // Stopping mid-hand gives everyone back what they put in the pot.
+      const next = updateAllPlayers(state, (p) => ({
+        stack: p.stack + p.totalCommittedThisHand,
+        currentBet: 0,
+        totalCommittedThisHand: 0,
+      }));
+      return { ...next, meta: { ...next.meta, phase: 'summary' } };
+    }
+
     case 'RESET_GAME': {
       return createInitialState();
     }
@@ -557,6 +588,7 @@ PN.getNextDealerIndex = getNextDealerIndex;
 PN.getLevelElapsedMs = getLevelElapsedMs;
 PN.computePotSizedRaiseTo = computePotSizedRaiseTo;
 PN.computeMinRaiseTo = computeMinRaiseTo;
+PN.getBetLimits = getBetLimits;
 PN.reducer = reducer;
 
 })(window.PN = window.PN || {});
