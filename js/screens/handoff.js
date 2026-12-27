@@ -1,5 +1,5 @@
 (function (PN) {
-const { formatMoney, escapeHtml, icon, avatarHtml, playHandoffChime, vibrate } = PN;
+const { t, formatMoney, escapeHtml, icon, avatarHtml, playHandoffChime, vibrate } = PN;
 
 const AUTO_CONTINUE_MS = 2000;
 
@@ -24,30 +24,27 @@ function mount(root, ctx) {
   root.appendChild(el);
 
   if (!player) {
-    el.innerHTML = '<div class="center-msg"><h2>No active player</h2></div>';
+    el.innerHTML = `<div class="center-msg"><h2>${t('No active player')}</h2></div>`;
     return () => root.removeChild(el);
   }
 
   el.style.setProperty('--player', player.colorTag);
   const toCall = Math.max(0, state.table.currentRoundHighestBet - player.currentBet);
-  const streetJustStarted = state.players.every((p) => !p.hasActed);
-  const deal = streetJustStarted ? PN.DEAL_TEXT[state.table.street] : null;
 
   el.innerHTML = `
     <div class="topbar">
       <span class="icon-btn-gap"></span>
-      <div class="topbar__title">Hand ${state.table.handNumber} · ${PN.STREET_LABELS[state.table.street] || ''}</div>
-      <button class="icon-btn" data-status aria-label="Who did what">${icon('list')}</button>
+      <div class="topbar__title">${t('Hand {n}', { n: state.table.handNumber })} · ${t(PN.STREET_LABELS[state.table.street] || '')}</div>
+      <button class="icon-btn" data-status aria-label="${t('Who did what')}">${icon('list')}</button>
     </div>
     <div class="handoff__main">
-      ${deal ? `<div class="handoff__deal">${deal}</div>` : ''}
-      <div class="handoff__bubble">${LINES[state.actionHistory.length % LINES.length]}</div>
+      <div class="handoff__bubble">${t(LINES[state.actionHistory.length % LINES.length])}</div>
       ${avatarHtml(player, { live: true, className: 'handoff__avatar' })}
-      <div class="handoff__label">Pass the phone to</div>
+      <div class="handoff__label">${t('Pass the phone to')}</div>
       <h1 class="handoff__name">${escapeHtml(player.name)}</h1>
-      <div class="handoff__sub">${formatMoney(player.stack)} in chips${toCall > 0 ? ` · ${formatMoney(toCall)} to call` : ''}</div>
+      <div class="handoff__sub">${t('{n} in chips', { n: formatMoney(player.stack) })}${toCall > 0 ? ` · ${t('{n} to call', { n: formatMoney(toCall) })}` : ''}</div>
     </div>
-    <button class="btn btn--light btn--lg handoff__confirm" data-confirm>It’s me, let’s go</button>
+    <button class="btn btn--light btn--lg handoff__confirm" data-confirm>${t('It’s me, let’s go')}</button>
   `;
 
   playHandoffChime();

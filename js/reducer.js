@@ -258,9 +258,11 @@ function reducer(state, action) {
       }));
 
       const handNumber = state.table.handNumber + 1;
-      const dealerButtonIndex = handNumber === 1
-        ? next.players.findIndex((p) => p.status !== 'out')
-        : getNextDealerIndex(next.players, state.table.dealerButtonIndex);
+      const lastDealer = state.table.dealerButtonIndex;
+      let dealerButtonIndex = getNextDealerIndex(next.players, lastDealer);
+      if (handNumber === 1) dealerButtonIndex = next.players.findIndex((p) => p.status !== 'out');
+      // A cancelled hand is dealt again by the same dealer.
+      else if (state.table.voided && next.players[lastDealer].status !== 'out') dealerButtonIndex = lastDealer;
 
       next = {
         ...next,
@@ -271,7 +273,9 @@ function reducer(state, action) {
           dealerButtonIndex: dealerButtonIndex === -1 ? 0 : dealerButtonIndex,
           bettingClosed: false,
           street: STREETS[0],
+          voided: false,
         },
+        cards: action.payload.cards ? { ...action.payload.cards, board: [], shown: {} } : null,
         pot: { main: 0, sidePots: [] },
         actionHistory: [], // only the current hand is ever shown
       };
@@ -290,6 +294,31 @@ function reducer(state, action) {
 
       next = logAction(next, 'START_HAND', {});
       return isBettingOver(next) ? closeBetting(next) : next;
+    }
+
+    // Cards dealt by the app (see dealer.js).
+    case 'DEAL_BOARD':
+      return { ...state, cards: { ...state.cards, board: action.payload.board } };
+
+    case 'SHOW_CARDS':
+      return { ...state, cards: { ...state.cards, shown: action.payload.shown } };
+
+    // Calls the hand off: everyone gets back what they put in.
+    case 'VOID_HAND': {
+      const next = updateAllPlayers(state, (p) => ({
+        stack: p.stack + p.totalCommittedThisHand,
+        status: p.status === 'out' ? 'out' : 'active',
+        currentBet: 0,
+        totalCommittedThisHand: 0,
+        hasActed: false,
+        lastAction: null,
+      }));
+      return {
+        ...next,
+        actionHistory: [],
+        cards: null,
+        table: { ...next.table, street: null, bettingClosed: false, currentRoundHighestBet: 0, minRaiseIncrement: 0, handNumber: next.table.handNumber - 1, voided: true },
+      };
     }
 
     case 'CHECK': {
@@ -437,6 +466,7 @@ function reducer(state, action) {
             handNumber: next.table.handNumber,
             timestamp: Date.now(),
             potTotal,
+            handName: action.payload.handName || null,
             winners: awards.flatMap((a) => a.winners.map((w) => ({ ...w, potId: a.potId }))),
             stacksAfter,
           },
@@ -546,7 +576,7 @@ function reducer(state, action) {
     }
 
     case 'CONFIGURE_SETTINGS': {
-      const { mode, buyInAmount, cash, tournament, chipDenominations } = action.payload;
+      const { mode, buyInAmount, cash, tournament, chipDenominations, appCards } = action.payload;
       return {
         ...state,
         meta: { ...state.meta, mode: mode ?? state.meta.mode },
@@ -556,6 +586,7 @@ function reducer(state, action) {
           cash: cash ? { ...state.settings.cash, ...cash } : state.settings.cash,
           tournament: tournament ? { ...state.settings.tournament, ...tournament } : state.settings.tournament,
           chipDenominations: chipDenominations ?? state.settings.chipDenominations,
+          appCards: appCards ?? state.settings.appCards ?? false,
         },
       };
     }

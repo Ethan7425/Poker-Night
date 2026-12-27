@@ -1,5 +1,5 @@
 (function (PN) {
-const { formatMoney, escapeHtml, icon, avatarHtml } = PN;
+const { t, formatMoney, escapeHtml, icon, avatarHtml } = PN;
 
 function dollarsPerChip(state) {
   const ref = state.players.length
@@ -34,14 +34,14 @@ function mount(root, ctx) {
     el.innerHTML = `
       <div class="topbar">
         <span class="icon-btn-gap"></span>
-        <div class="topbar__title">${state.meta.mode === 'tournament' ? 'Final standings' : 'Session summary'}</div>
+        <div class="topbar__title">${state.meta.mode === 'tournament' ? t('Final standings') : t('Session summary')}</div>
         <span class="icon-btn-gap"></span>
       </div>
       <div class="summary__body scroll-y">
         ${rows.length ? `<div class="podium">
           ${avatarHtml(rows[0].player, { mood: 'joy', live: true })}
-          <h1>${escapeHtml(rows[0].player.name)} wins the night</h1>
-          <p>Saved to the all-time leaderboard</p>
+          <h1>${t('{name} wins the night', { name: escapeHtml(rows[0].player.name) })}</h1>
+          <p>${t('Saved to the all-time leaderboard')}</p>
         </div>` : ''}
         <div data-rows></div>
         <div class="summary__actions" data-actions></div>
@@ -72,13 +72,13 @@ function mount(root, ctx) {
 
     const leaderboardBtn = document.createElement('button');
     leaderboardBtn.className = 'btn btn--block btn--lg';
-    leaderboardBtn.textContent = 'All-time leaderboard';
+    leaderboardBtn.textContent = t('All-time leaderboard');
     leaderboardBtn.addEventListener('click', renderAllTime);
     actions.appendChild(leaderboardBtn);
 
     const newGameBtn = document.createElement('button');
     newGameBtn.className = 'btn btn--primary btn--block btn--lg';
-    newGameBtn.textContent = 'Back to the start';
+    newGameBtn.textContent = t('Back to the start');
     newGameBtn.addEventListener('click', () => {
       if (ctx.online) { ctx.leaveTable(); return; }
       // Navigate away first so the reset (which fires a store notification)
@@ -106,12 +106,12 @@ function mount(root, ctx) {
 
     el.innerHTML = `
       <div class="topbar">
-        <button class="icon-btn" data-back aria-label="Back">${icon('back')}</button>
-        <div class="topbar__title">All-time leaderboard</div>
+        <button class="icon-btn" data-back aria-label="${t('Back')}">${icon('back')}</button>
+        <div class="topbar__title">${t('All-time leaderboard')}</div>
         <span class="icon-btn-gap"></span>
       </div>
       <div class="summary__body scroll-y">
-        ${list.length === 0 ? '<div class="center-msg" style="padding:2rem 0">No archived sessions yet.</div>' : ''}
+        ${list.length === 0 ? `<div class="center-msg" style="padding:2rem 0">${t('No archived sessions yet.')}</div>` : ''}
         <div data-rows></div>
       </div>
     `;
@@ -125,7 +125,7 @@ function mount(root, ctx) {
         <div class="leaderboard-row__name">${escapeHtml(r.name)}</div>
         <div style="text-align:right">
           <div class="leaderboard-row__net ${r.netMoney > 0 ? 'pos' : r.netMoney < 0 ? 'neg' : ''}">${sign}$${Math.abs(r.netMoney).toFixed(2)}</div>
-          <div class="leaderboard-row__money">${r.sessions} session${r.sessions === 1 ? '' : 's'} &middot; ${r.wins} win${r.wins === 1 ? '' : 's'}</div>
+          <div class="leaderboard-row__money">${t('{n} session(s) · {w} win(s)', { n: r.sessions, w: r.wins }).replace(/(\d+) (\S+)\(s\)/g, (m, n, word) => `${n} ${word}${n < 2 ? '' : 's'}`)}</div>
         </div>
       `;
       rowsHost.appendChild(row);

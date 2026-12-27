@@ -34,8 +34,8 @@ function mountBlindTimer(container, ctx) {
 
     el.innerHTML = `
       <div>
-        <div class="blind-timer__level">Level ${t.currentLevelIndex + 1}</div>
-        <div class="blind-timer__blinds">${level.small}/${level.big}${level.ante ? ` (ante ${level.ante})` : ''}</div>
+        <div class="blind-timer__level">${PN.t('Level {n}', { n: t.currentLevelIndex + 1 })}</div>
+        <div class="blind-timer__blinds">${level.small}/${level.big}${level.ante ? ` (${PN.t('ante {n}', { n: level.ante })})` : ''}</div>
       </div>
       <div class="blind-timer__clock${remaining <= 30000 ? ' low' : ''}">${formatClock(remaining)}</div>
     `;

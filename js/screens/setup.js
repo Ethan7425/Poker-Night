@@ -2,7 +2,7 @@
 const PLAYER_PALETTE = PN.PLAYER_PALETTE;
 const DEFAULT_CHIP_DENOMINATIONS = PN.DEFAULT_CHIP_DENOMINATIONS;
 const renderChipStack = PN.renderChipStack;
-const { escapeHtml, icon, avatarHtml, randomAvatar, openAvatarEditor } = PN;
+const { t, escapeHtml, icon, avatarHtml, randomAvatar, openAvatarEditor } = PN;
 
 
 function paletteColor(i) {
@@ -29,6 +29,7 @@ function makeDefaultWizard(profile) {
     startingStack: 500, // online: the same for everyone
     buyInAmount: 20,
     mode: 'cash',
+    appCards: false, // online only
     cash: { smallBlind: 1, bigBlind: 2 },
     tournament: {
       levelDurationMinutes: 15,
@@ -45,8 +46,8 @@ function makeDefaultWizard(profile) {
 function mount(root, ctx) {
   // Online, players set themselves up on their own phone.
   const { online } = ctx.params;
-  const STEPS = online ? ['Chips', 'Rules'] : ['Players', 'Chips', 'Rules'];
-  const RENDER = { Players: renderPlayersStep, Chips: renderChipsStep, Rules: renderRulesStep };
+  const STEPS = online ? ['Cards', 'Chips', 'Rules'] : ['Players', 'Chips', 'Rules'];
+  const RENDER = { Cards: renderCardsStep, Players: renderPlayersStep, Chips: renderChipsStep, Rules: renderRulesStep };
   const wizard = makeDefaultWizard(ctx.persistence.loadProfile());
 
   const el = document.createElement('div');
@@ -66,21 +67,36 @@ function mount(root, ctx) {
   const stepsEl = el.querySelector('[data-steps]');
 
   function renderStep() {
-    stepsEl.innerHTML = STEPS.map((s, i) => `<li class="${i < wizard.step ? 'done' : ''}" ${i === wizard.step ? 'aria-current="step"' : ''}>${s}</li>`).join('');
+    stepsEl.innerHTML = STEPS.map((s, i) => `<li class="${i < wizard.step ? 'done' : ''}" ${i === wizard.step ? 'aria-current="step"' : ''}>${t(s)}</li>`).join('');
     body.scrollTop = 0;
     RENDER[STEPS[wizard.step]]();
     renderFooter();
   }
 
+  // ---------------- Online step 1: who deals ----------------
+  function renderCardsStep() {
+    const canDeal = PN.dealer.isSupported();
+    const option = (value, title, text, art) => `
+      <button type="button" class="choice" data-app-cards="${value}" aria-pressed="${wizard.appCards === value}" ${value && !canDeal ? 'disabled' : ''}>
+        <span class="choice__art">${art}</span><span><b>${title}</b><small>${text}</small></span></button>`;
+    body.innerHTML = `
+      <h1 class="setup__title">${t('How are the cards dealt?')}</h1>
+      <div class="choices">
+        ${option(false, t('Real cards'), t('We’re around a table with a real deck. The app handles the chips.'), PN.cardHtml(null) + PN.cardHtml(null))}
+        ${option(true, t('Cards in the app'), t('Play from anywhere. Cards are dealt on each phone and the winner is found for you.'), PN.cardHtml('As') + PN.cardHtml('Ah'))}
+      </div>`;
+    body.querySelectorAll('.choice').forEach((b) => b.addEventListener('click', () => { wizard.appCards = b.dataset.appCards === 'true'; renderCardsStep(); }));
+  }
+
   // ---------------- Step 1: Players ----------------
   function renderPlayersStep() {
     body.innerHTML = `
-      <h1 class="setup__title">Who’s playing?</h1>
-      <p class="setup__hint">Tap a face to change it. Seat players in table order: the first one deals.</p>
+      <h1 class="setup__title">${t('Who’s playing?')}</h1>
+      <p class="setup__hint">${t('Tap a face to change it. Seat players in table order: the first one deals.')}</p>
       <div>
-        <div class="player-row player-row--head"><span>Name</span><span>Chips</span></div>
+        <div class="player-row player-row--head"><span>${t('Name')}</span><span>${t('Chips')}</span></div>
         <div data-player-list></div>
-        <button class="btn btn--ghost btn--block" data-add-player ${wizard.players.length >= 10 ? 'disabled' : ''}>+ Add player</button>
+        <button class="btn btn--ghost btn--block" data-add-player ${wizard.players.length >= 10 ? 'disabled' : ''}>${t('+ Add player')}</button>
       </div>
     `;
     const list = body.querySelector('[data-player-list]');
@@ -88,13 +104,13 @@ function mount(root, ctx) {
       const row = document.createElement('div');
       row.className = 'player-row';
       row.innerHTML = `
-        <button type="button" class="player-row__avatar" data-avatar aria-label="Change avatar">${avatarHtml(p)}<i>${icon('pencil')}</i></button>
-        <input type="text" placeholder="Player ${i + 1}" value="${escapeHtml(p.name)}" data-name maxlength="18" aria-label="Name" autocomplete="off" />
-        <input type="number" min="0" step="1" inputmode="numeric" value="${p.startingStack}" data-stack aria-label="Starting chips" />
-        <button class="remove-btn" data-remove aria-label="Remove player" ${wizard.players.length <= 2 ? 'disabled' : ''}>${icon('close')}</button>
+        <button type="button" class="player-row__avatar" data-avatar aria-label="${t('Change avatar')}">${avatarHtml(p)}<i>${icon('pencil')}</i></button>
+        <input type="text" placeholder="${t('Player {n}', { n: i + 1 })}" value="${escapeHtml(p.name)}" data-name maxlength="18" aria-label="${t('Name')}" autocomplete="off" />
+        <input type="number" min="0" step="1" inputmode="numeric" value="${p.startingStack}" data-stack aria-label="${t('Starting chips')}" />
+        <button class="remove-btn" data-remove aria-label="${t('Remove player')}" ${wizard.players.length <= 2 ? 'disabled' : ''}>${icon('close')}</button>
       `;
       row.querySelector('[data-avatar]').addEventListener('click', () => {
-        openAvatarEditor(p, { title: p.name.trim() || `Player ${i + 1}`, onDone: renderPlayersStep });
+        openAvatarEditor(p, { title: p.name.trim() || t('Player {n}', { n: i + 1 }), onDone: renderPlayersStep });
       });
       row.querySelector('[data-name]').addEventListener('input', (e) => { p.name = e.target.value; });
       row.querySelector('[data-stack]').addEventListener('input', (e) => { p.startingStack = Number(e.target.value) || 0; });
@@ -115,14 +131,14 @@ function mount(root, ctx) {
   // ---------------- Step 2: Chips ----------------
   function renderChipsStep() {
     body.innerHTML = `
-      <h1 class="setup__title">What’s in the chip box?</h1>
-      <p class="setup__hint">Match the colors and values to your real chips.</p>
+      <h1 class="setup__title">${t('What’s in the chip box?')}</h1>
+      <p class="setup__hint">${wizard.appCards ? t('Pick the colors and values you like.') : t('Match the colors and values to your real chips.')}</p>
       <div class="field">
         <div data-denom-list></div>
-        <button class="btn btn--ghost btn--block" data-add-denom ${wizard.chipDenominations.length >= 8 ? 'disabled' : ''}>+ Add denomination</button>
+        <button class="btn btn--ghost btn--block" data-add-denom ${wizard.chipDenominations.length >= 8 ? 'disabled' : ''}>${t('+ Add denomination')}</button>
       </div>
       <div class="field">
-        <label>A starting stack looks like this</label>
+        <label>${t('A starting stack looks like this')}</label>
         <div class="chip-preview-row" data-preview></div>
       </div>
     `;
@@ -135,7 +151,7 @@ function mount(root, ctx) {
         row.innerHTML = `
           <input type="color" value="${d.color}" data-color />
           <input type="number" min="1" step="1" value="${d.value}" data-value style="flex:1" />
-          <button class="remove-btn" aria-label="Remove" data-remove ${wizard.chipDenominations.length <= 1 ? 'disabled' : ''}>${icon('close')}</button>
+          <button class="remove-btn" aria-label="${t('Remove')}" data-remove ${wizard.chipDenominations.length <= 1 ? 'disabled' : ''}>${icon('close')}</button>
         `;
         row.querySelector('[data-color]').addEventListener('change', (e) => { d.color = e.target.value; renderChipsStep(); });
         row.querySelector('[data-value]').addEventListener('input', (e) => { d.value = Number(e.target.value) || 1; });
@@ -160,26 +176,26 @@ function mount(root, ctx) {
   // ---------------- Step 3: Rules ----------------
   function renderRulesStep() {
     body.innerHTML = `
-      <h1 class="setup__title">House rules</h1>
+      <h1 class="setup__title">${t('House rules')}</h1>
       <div class="segmented segmented--lg" data-mode-toggle>
-        <button data-mode="cash" aria-pressed="${wizard.mode === 'cash'}">Cash game</button>
-        <button data-mode="tournament" aria-pressed="${wizard.mode === 'tournament'}">Tournament</button>
+        <button data-mode="cash" aria-pressed="${wizard.mode === 'cash'}">${t('Cash game')}</button>
+        <button data-mode="tournament" aria-pressed="${wizard.mode === 'tournament'}">${t('Tournament')}</button>
       </div>
       ${online ? `<div class="field">
-        <label>Chips each player starts with</label>
+        <label>${t('Chips each player starts with')}</label>
         <input type="number" inputmode="numeric" min="1" step="1" value="${wizard.startingStack}" data-stack />
       </div>` : ''}
       <div class="field">
-        <label>Buy-in amount ($ per starting stack)</label>
+        <label>${t('Buy-in amount ($ per starting stack)')}</label>
         <input type="number" min="0" step="0.01" value="${wizard.buyInAmount}" data-buyin />
       </div>
       <div class="field field-row">
         <div>
-          <label>Small blind</label>
+          <label>${t('Small blind')}</label>
           <input type="number" min="0" step="1" value="${wizard.mode === 'cash' ? wizard.cash.smallBlind : wizard.tournament.blindSchedule[0].small}" data-sb />
         </div>
         <div>
-          <label>Big blind</label>
+          <label>${t('Big blind')}</label>
           <input type="number" min="0" step="1" value="${wizard.mode === 'cash' ? wizard.cash.bigBlind : wizard.tournament.blindSchedule[0].big}" data-bb />
         </div>
       </div>
@@ -206,15 +222,15 @@ function mount(root, ctx) {
       const tf = body.querySelector('[data-tournament-fields]');
       tf.innerHTML = `
         <div class="field">
-          <label>Blind level duration (minutes)</label>
+          <label>${t('Blind level duration (minutes)')}</label>
           <input type="number" min="1" step="1" value="${wizard.tournament.levelDurationMinutes}" data-level-dur />
         </div>
         <div class="field">
-          <label>Blind schedule</label>
+          <label>${t('Blind schedule')}</label>
           <div data-schedule></div>
           <div class="field-row" style="margin-top:0.4rem">
-            <button class="btn btn--ghost" data-regen>Double each level</button>
-            <button class="btn btn--ghost" data-add-level>+ Level</button>
+            <button class="btn btn--ghost" data-regen>${t('Double each level')}</button>
+            <button class="btn btn--ghost" data-add-level>${t('+ Level')}</button>
           </div>
         </div>
       `;
@@ -249,10 +265,10 @@ function mount(root, ctx) {
       row.className = 'level-row';
       row.innerHTML = `
         <span>L${i + 1}</span>
-        <input type="number" min="0" value="${lvl.small}" data-lvl-small title="Small" />
-        <input type="number" min="0" value="${lvl.big}" data-lvl-big title="Big" />
-        <input type="number" min="0" value="${lvl.ante}" data-lvl-ante title="Ante" />
-        <button class="remove-btn" aria-label="Remove" data-lvl-remove ${wizard.tournament.blindSchedule.length <= 1 ? 'disabled' : ''}>${icon('close')}</button>
+        <input type="number" min="0" value="${lvl.small}" data-lvl-small title="${t('Small')}" />
+        <input type="number" min="0" value="${lvl.big}" data-lvl-big title="${t('Big')}" />
+        <input type="number" min="0" value="${lvl.ante}" data-lvl-ante title="${t('Ante')}" />
+        <button class="remove-btn" aria-label="${t('Remove')}" data-lvl-remove ${wizard.tournament.blindSchedule.length <= 1 ? 'disabled' : ''}>${icon('close')}</button>
       `;
       row.querySelector('[data-lvl-small]').addEventListener('input', (e) => { lvl.small = Number(e.target.value) || 0; });
       row.querySelector('[data-lvl-big]').addEventListener('input', (e) => { lvl.big = Number(e.target.value) || 0; });
@@ -271,7 +287,7 @@ function mount(root, ctx) {
     {
       const back = document.createElement('button');
       back.className = 'btn btn--lg';
-      back.textContent = 'Back';
+      back.textContent = t('Back');
       back.addEventListener('click', () => {
         if (wizard.step === 0) { ctx.navigate('home'); return; }
         wizard.step -= 1;
@@ -282,10 +298,10 @@ function mount(root, ctx) {
     if (wizard.step < STEPS.length - 1) {
       const next = document.createElement('button');
       next.className = 'btn btn--primary btn--lg';
-      next.textContent = 'Next';
+      next.textContent = t('Next');
       next.addEventListener('click', () => {
         if (!online && wizard.step === 0) {
-          wizard.players.forEach((p, i) => { if (!p.name.trim()) p.name = `Player ${i + 1}`; });
+          wizard.players.forEach((p, i) => { if (!p.name.trim()) p.name = t('Player {n}', { n: i + 1 }); });
         }
         wizard.step += 1;
         renderStep();
@@ -294,7 +310,7 @@ function mount(root, ctx) {
     } else {
       const start = document.createElement('button');
       start.className = 'btn btn--primary btn--lg';
-      start.textContent = online ? 'Open the table' : 'Deal the first hand';
+      start.textContent = online ? t('Open the table') : t('Deal the first hand');
       start.addEventListener('click', startGame);
       footer.appendChild(start);
     }
@@ -302,14 +318,14 @@ function mount(root, ctx) {
 
   function startGame() {
     if (online) {
-      const { startingStack, mode, buyInAmount, cash, tournament, chipDenominations } = wizard;
-      ctx.openTable({ startingStack, mode, buyInAmount, cash, tournament, chipDenominations });
+      const { startingStack, mode, buyInAmount, cash, tournament, chipDenominations, appCards } = wizard;
+      ctx.openTable({ startingStack, mode, buyInAmount, cash, tournament, chipDenominations, appCards });
       return;
     }
     wizard.players.forEach((p) => {
       ctx.dispatch({
         type: 'ADD_PLAYER',
-        payload: { name: p.name.trim() || 'Player', colorTag: p.colorTag, avatar: p.avatar, startingStack: Math.max(0, p.startingStack) },
+        payload: { name: p.name.trim() || t('Player'), colorTag: p.colorTag, avatar: p.avatar, startingStack: Math.max(0, p.startingStack) },
       });
     });
     ctx.dispatch({
@@ -328,7 +344,8 @@ function mount(root, ctx) {
       },
     });
     ctx.dispatch({ type: 'START_HAND', payload: {} });
-    ctx.navigate(ctx.store.getState().table.bettingClosed ? 'overview' : 'handoff');
+    PN.reportLaunch(ctx.store.getState());
+    ctx.navigate(PN.nextScreen(ctx.store.getState()));
   }
 
   renderStep();

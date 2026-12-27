@@ -43,6 +43,7 @@ function createInitialState() {
       phase: 'setup', // 'setup' | 'playing' | 'summary'
     },
     settings: {
+      appCards: false, // online only: the app deals the cards, see dealer.js
       buyInAmount: 20, // real-money value of the starting chip stack
       cash: { smallBlind: 1, bigBlind: 2 },
       tournament: {
@@ -72,6 +73,7 @@ function createInitialState() {
       bbIndex: -1,
     },
     pot: { main: 0, sidePots: [] },
+    cards: null, // the hand's locked cards and open board when the app deals
     actionHistory: [],
     handHistoryLog: [],
   };
@@ -82,7 +84,7 @@ function createPlayer({ id, name, colorTag, startingStack, avatar }) {
     id: id || nextId('p'), // online, the id of the phone sitting there
     name,
     colorTag,
-    avatar, // { character, eyes, mouth, hat }, see avatars.js
+    avatar, // see avatars.js
     seatIndex: 0, // assigned when added
     stack: startingStack,
     status: 'active', // active | folded | all-in | out | sitting-out

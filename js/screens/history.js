@@ -1,5 +1,5 @@
 (function (PN) {
-const { formatMoney, escapeHtml, icon, avatarHtml } = PN;
+const { t, formatMoney, escapeHtml, icon, avatarHtml } = PN;
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const W = 600;
@@ -70,8 +70,8 @@ function mount(root, ctx) {
 
   el.innerHTML = `
     <div class="topbar">
-      <button class="icon-btn" data-back aria-label="Back">${icon('back')}</button>
-      <div class="topbar__title">Hand history</div>
+      <button class="icon-btn" data-back aria-label="${t('Back')}">${icon('back')}</button>
+      <div class="topbar__title">${t('Hand history')}</div>
       <span class="icon-btn-gap"></span>
     </div>
     <div class="history__body scroll-y">
@@ -97,7 +97,7 @@ function mount(root, ctx) {
 
   const logHost = el.querySelector('[data-log]');
   if (!state.handHistoryLog.length) {
-    logHost.innerHTML = `<div class="center-msg" style="padding:2rem 0">No hands recorded yet.</div>`;
+    logHost.innerHTML = `<div class="center-msg" style="padding:2rem 0">${t('No hands recorded yet.')}</div>`;
   } else {
     [...state.handHistoryLog].reverse().forEach((h) => {
       const item = document.createElement('div');
@@ -107,8 +107,8 @@ function mount(root, ctx) {
         return `${p ? escapeHtml(p.name) : '?'} +${formatMoney(w.amount)}`;
       }).join(', ');
       item.innerHTML = `
-        <div class="hand-log-item__title">Hand ${h.handNumber}<span>Pot ${formatMoney(h.potTotal)}</span></div>
-        <div class="hand-log-item__winners">${winnerText}</div>
+        <div class="hand-log-item__title">${t('Hand {n}', { n: h.handNumber })}<span>${t('Pot {n}', { n: formatMoney(h.potTotal) })}</span></div>
+        <div class="hand-log-item__winners">${winnerText}${h.handName ? ` · ${t(h.handName)}` : ''}</div>
       `;
       logHost.appendChild(item);
     });

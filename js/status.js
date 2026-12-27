@@ -1,21 +1,19 @@
 // "Who did what": player status labels, the avatar rail and the status sheet
 // that can be opened at any point during a hand.
 (function (PN) {
-const { formatMoney, escapeHtml, avatarHtml, moodFor } = PN;
+const { t, formatMoney, escapeHtml, avatarHtml, moodFor } = PN;
 
 const STREET_LABELS = { preflop: 'Pre-flop', flop: 'Flop', turn: 'Turn', river: 'River' };
 
-const DEAL_TEXT = { flop: 'Deal the flop: 3 cards', turn: 'Deal the turn: 1 card', river: 'Deal the river: 1 card' };
-
 const ACTION_TEXT = {
-  SB: (n) => `Small blind ${n}`,
-  BB: (n) => `Big blind ${n}`,
-  CHECK: () => 'Checked',
-  CALL: (n) => `Called ${n}`,
-  BET: (n) => `Bet ${n}`,
-  RAISE: (n) => `Raised to ${n}`,
-  ALL_IN: (n) => `All-in ${n}`,
-  FOLD: () => 'Folded',
+  SB: (n) => t('Small blind {n}', { n }),
+  BB: (n) => t('Big blind {n}', { n }),
+  CHECK: () => t('Checked'),
+  CALL: (n) => t('Called {n}', { n }),
+  BET: (n) => t('Bet {n}', { n }),
+  RAISE: (n) => t('Raised to {n}', { n }),
+  ALL_IN: (n) => t('All-in {n}', { n }),
+  FOLD: () => t('Folded'),
 };
 
 function actionLabel(type, amount) {
@@ -27,33 +25,33 @@ function shortStatus(state, idx) {
   const { tone } = playerStatus(state, idx);
   const p = state.players[idx];
   const amount = formatMoney(p.currentBet);
-  return { raise: `↑ ${amount}`, call: p.currentBet ? amount : 'Check', allin: 'All-in', fold: 'Fold', now: '· · ·' }[tone] || '';
+  return { raise: `↑ ${amount}`, call: p.currentBet ? amount : t('Check'), allin: t('All-in'), fold: t('fold (short)'), now: '· · ·' }[tone] || '';
 }
 
 // { tone, label } for a seat. Tones map to .status--<tone> in the CSS.
 function playerStatus(state, idx) {
   const p = state.players[idx];
   const { street, bettingClosed, currentPlayerIndex } = state.table;
-  if (p.status === 'out') return { tone: 'out', label: 'Out' };
-  if (p.status === 'sitting-out') return { tone: 'idle', label: 'In next hand' };
-  if (!street) return { tone: 'idle', label: 'Ready' };
-  if (p.status === 'folded') return { tone: 'fold', label: 'Folded' };
-  if (p.status === 'all-in') return { tone: 'allin', label: `All-in ${formatMoney(p.totalCommittedThisHand)}` };
-  if (idx === currentPlayerIndex && !bettingClosed && !p.hasActed) return { tone: 'now', label: 'Deciding' };
+  if (p.status === 'out') return { tone: 'out', label: t('Out') };
+  if (p.status === 'sitting-out') return { tone: 'idle', label: t('In next hand') };
+  if (!street) return { tone: 'idle', label: t('Ready') };
+  if (p.status === 'folded') return { tone: 'fold', label: t('Folded') };
+  if (p.status === 'all-in') return { tone: 'allin', label: t('All-in {n}', { n: formatMoney(p.totalCommittedThisHand) }) };
+  if (idx === currentPlayerIndex && !bettingClosed && !p.hasActed) return { tone: 'now', label: t('Deciding') };
   if (p.lastAction) {
     const { type, amount } = p.lastAction;
     const tone = { BET: 'raise', RAISE: 'raise', CALL: 'call', CHECK: 'call' }[type] || 'idle';
     return { tone, label: actionLabel(type, amount) };
   }
-  return { tone: 'idle', label: bettingClosed ? 'Still in' : 'Waiting' };
+  return { tone: 'idle', label: bettingClosed ? t('Still in') : t('Waiting') };
 }
 
 function seatBadges(state, idx) {
   const { dealerButtonIndex, sbIndex, bbIndex } = state.table;
   return [
-    idx === dealerButtonIndex && '<span class="badge badge--dealer" title="Dealer">D</span>',
-    idx === sbIndex && '<span class="badge" title="Small blind">SB</span>',
-    idx === bbIndex && '<span class="badge" title="Big blind">BB</span>',
+    idx === dealerButtonIndex && `<span class="badge badge--dealer" title="${t('Dealer')}">D</span>`,
+    idx === sbIndex && `<span class="badge" title="${t('Small blind')}">SB</span>`,
+    idx === bbIndex && `<span class="badge" title="${t('Big blind')}">BB</span>`,
   ].filter(Boolean).join('');
 }
 
@@ -62,7 +60,7 @@ function createStatusRail(state) {
   const rail = document.createElement('button');
   rail.type = 'button';
   rail.className = 'rail';
-  rail.setAttribute('aria-label', 'Show what everyone did');
+  rail.setAttribute('aria-label', t('Show what everyone did'));
   rail.innerHTML = state.players.map((p, i) => {
     const { tone } = playerStatus(state, i);
     return `<span class="rail__seat rail__seat--${tone}">${avatarHtml(p, { mood: moodFor(p) })}<i></i></span>`;
@@ -74,10 +72,10 @@ function createStatusRail(state) {
 function openStatusSheet(state, { onClose } = {}) {
   const { street, handNumber, currentRoundHighestBet, bettingClosed } = state.table;
   const pot = state.players.reduce((s, p) => s + p.totalCommittedThisHand, 0);
-  const where = street ? STREET_LABELS[street] : 'Between hands';
+  const where = street ? t(STREET_LABELS[street]) : t('Between hands');
   const sheet = PN.openSheet({
-    title: 'Who did what',
-    subtitle: `Hand ${handNumber} · ${where} · Pot ${formatMoney(pot)}`,
+    title: t('Who did what'),
+    subtitle: `${t('Hand {n}', { n: handNumber })} · ${where} · ${t('Pot {n}', { n: formatMoney(pot) })}`,
     className: 'sheet--status',
     onClose,
   });
@@ -91,11 +89,11 @@ function openStatusSheet(state, { onClose } = {}) {
         ${avatarHtml(p, { mood: moodFor(p) })}
         <div class="status-row__who">
           <div class="status-row__name"><span>${escapeHtml(p.name)}</span>${seatBadges(state, i)}</div>
-          <div class="status-row__stack">${formatMoney(p.stack)} left${p.totalCommittedThisHand ? ` · ${formatMoney(p.totalCommittedThisHand)} in pot` : ''}</div>
+          <div class="status-row__stack">${t('{n} left', { n: formatMoney(p.stack) })}${p.totalCommittedThisHand ? ` · ${t('{n} in pot', { n: formatMoney(p.totalCommittedThisHand) })}` : ''}</div>
         </div>
         <div class="status-row__what">
           <span class="status status--${tone}">${label}</span>
-          ${showOwes ? `<small>${formatMoney(owes)} to call</small>` : ''}
+          ${showOwes ? `<small>${t('{n} to call', { n: formatMoney(owes) })}</small>` : ''}
         </div>
       </li>`;
   }).join('');
@@ -105,7 +103,7 @@ function openStatusSheet(state, { onClose } = {}) {
   const feed = Object.keys(STREET_LABELS).map((s) => {
     const items = log.filter((a) => a.street === s);
     if (!items.length) return '';
-    return `<div class="feed__street"><h3>${STREET_LABELS[s]}</h3><ol>${items.map((a) => `
+    return `<div class="feed__street"><h3>${t(STREET_LABELS[s])}</h3><ol>${items.map((a) => `
       <li><b>${nameOf(a.payload.playerId)}</b> ${actionLabel(a.type, a.payload.amount).toLowerCase()}</li>`).join('')}</ol></div>`;
   }).join('');
 
@@ -113,7 +111,6 @@ function openStatusSheet(state, { onClose } = {}) {
 }
 
 PN.STREET_LABELS = STREET_LABELS;
-PN.DEAL_TEXT = DEAL_TEXT;
 PN.shortStatus = shortStatus;
 PN.playerStatus = playerStatus;
 PN.actionLabel = actionLabel;

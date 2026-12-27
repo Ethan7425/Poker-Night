@@ -89,7 +89,7 @@ function renderChipStack(amount, denominations, { compact = false } = {}) {
 }
 
 function formatMoney(n) {
-  return Math.round(n).toLocaleString('en-US');
+  return Math.round(n).toLocaleString(PN.getLang?.() === 'fr' ? 'fr-FR' : 'en-US');
 }
 
 // The smallest chip denomination in play — no bet/raise can be sized in

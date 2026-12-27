@@ -1,6 +1,6 @@
 // Your name and avatar, remembered on this phone.
 (function (PN) {
-const { icon, escapeHtml } = PN;
+const { t, icon, escapeHtml } = PN;
 
 function mount(root, ctx) {
   const saved = ctx.persistence.loadProfile();
@@ -15,16 +15,16 @@ function mount(root, ctx) {
   el.className = 'profile';
   el.innerHTML = `
     <div class="topbar">
-      <button type="button" class="icon-btn" data-back aria-label="Back">${icon('back')}</button>
-      <div class="topbar__title">${joinCode ? `Joining table ${escapeHtml(joinCode)}` : 'Your player'}</div>
+      <button type="button" class="icon-btn" data-back aria-label="${t('Back')}">${icon('back')}</button>
+      <div class="topbar__title">${joinCode ? t('Joining table {code}', { code: escapeHtml(joinCode) }) : t('Your player')}</div>
       <span class="icon-btn-gap"></span>
     </div>
     <div class="profile__body scroll-y">
-      <input type="text" class="profile__name" placeholder="Your name" aria-label="Your name" maxlength="18" autocomplete="off" value="${escapeHtml(me.name)}" />
+      <input type="text" class="profile__name" placeholder="${t('Your name')}" aria-label="${t('Your name')}" maxlength="18" autocomplete="off" value="${escapeHtml(me.name)}" />
       <div data-editor></div>
     </div>
     <div class="profile__footer">
-      <button class="btn btn--primary btn--lg btn--block">${joinCode ? 'Take a seat' : 'Save'}</button>
+      <button class="btn btn--primary btn--lg btn--block">${joinCode ? t('Take a seat') : t('Save')}</button>
     </div>
   `;
   root.appendChild(el);
@@ -35,7 +35,7 @@ function mount(root, ctx) {
   el.addEventListener('submit', (e) => {
     e.preventDefault();
     const name = input.value.trim();
-    if (!name) { input.focus(); input.placeholder = 'You need a name'; return; }
+    if (!name) { input.focus(); input.placeholder = t('You need a name'); return; }
     ctx.persistence.saveProfile({ name, avatar: me.avatar, colorTag: me.colorTag });
     if (joinCode) ctx.joinTable(joinCode);
     else ctx.navigate(next || 'home', ctx.params);

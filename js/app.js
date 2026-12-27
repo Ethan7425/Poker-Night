@@ -1,5 +1,5 @@
 (function (PN) {
-const { createStore, reducer, createInitialState, persistence, screens, net } = PN;
+const { createStore, reducer, createInitialState, persistence, screens, net, t } = PN;
 
 const root = document.getElementById('app');
 
@@ -36,8 +36,13 @@ function navigate(screen, params = {}) {
   clearOverviewIdleTimer();
   // Online nobody passes a phone: both turn screens are your seat.
   const target = net.getRoom() && ['turn', 'handoff'].includes(screen) ? 'live' : screen;
+  const isNew = target !== route.screen || !mounted;
   route = { screen: target, params };
   render();
+  if (isNew) root.firstElementChild?.animate(
+    [{ opacity: 0, transform: 'translateY(14px) scale(0.985)' }, { opacity: 1, transform: 'none' }],
+    { duration: PN.calm() ? 1 : 320, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+  );
 }
 
 function render() {
@@ -62,31 +67,67 @@ function render() {
     joinTable,
     openTable,
     leaveTable,
+    redraw: render,
   });
   mounted = typeof result === 'function' ? { unmount: result } : result;
 }
 
+let lastLocal = localStore.getState();
 localStore.subscribe((state) => {
   persistence.save(state);
+  PN.announce(lastLocal, state);
+  lastLocal = state;
   if (!net.getRoom()) render();
 });
 
 // ---- online tables ----
 
+let seen = { state: null, host: null, myTurn: false };
+
+// Changes whenever the table itself does, unlike the one-second host clock.
+const drawnFor = () => `${net.getRoom()?.game?.rev}/${net.getRoom()?.meta?.host}/${Object.keys(net.getRoom()?.online || {})}`;
+
+// Who should lay out the cards: the dealer, or the host if that player has
+// no phone here.
+const iDeal = (dealer) => dealer.id === net.me || (net.isHost() && !net.isOnline(dealer.id));
+
+// Tells players what changed, and brings them back to the table to play.
+function followTable(room, state) {
+  const { street, bettingClosed, currentPlayerIndex } = state?.table || {};
+  const myTurn = Boolean(street) && !bettingClosed && state.players[currentPlayerIndex]?.id === net.me && PN.dealer.boardReady(state);
+  const host = room.meta?.host || null;
+  if (state !== seen.state) PN.announce(seen.state, state, net.me);
+  if (seen.host && host && host !== seen.host && state) {
+    const name = state.players.find((p) => p.id === host)?.name || '';
+    PN.toast(host === net.me ? t('You run the table now') : t('{name} runs the table now', { name }));
+  }
+  const mustPlay = myTurn && !seen.myTurn;
+  seen = { state, host, myTurn, drawn: drawnFor() };
+  if (mustPlay) {
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+    if (route.screen !== 'live' && route.screen !== 'connecting') {
+      navigate('live');
+      PN.toast(t('Your turn!'), { tone: 'raise' });
+    }
+  }
+  PN.updateDealCall(state, iDeal);
+}
+
 net.subscribe(() => {
   const room = net.getRoom();
   const state = net.getState();
   if (!room) return;
-  if (room.gone) { leaveTable('This table was closed.'); return; }
+  if (room.gone) { leaveTable(t('This table was closed.')); return; }
 
   let allowed = ['lobby'];
   if (state) allowed = state.meta.phase === 'summary' ? ['summary'] : ['live', 'overview', 'history'];
   else if (!room.meta || !room.seatsLoaded || !room.gameLoaded) return; // still loading
-  else if (!room.seats[net.me]) { leaveTable('The host removed you from the table.'); return; }
+  else if (!room.seats[net.me]) { leaveTable(t('The host removed you from the table.')); return; }
 
   if (!allowed.includes(route.screen)) navigate(allowed[0]);
   else if (mounted?.update) mounted.update();
-  else if (route.screen === 'overview') render();
+  else if (route.screen === 'overview' && drawnFor() !== seen.drawn) render();
+  followTable(room, state);
 });
 
 function connecting(text) {
@@ -98,7 +139,7 @@ async function joinTable(rawCode) {
   const code = String(rawCode).trim().toUpperCase();
   const profile = persistence.loadProfile();
   if (!profile) { navigate('profile', { joinCode: code }); return; }
-  connecting(`Joining ${code}`);
+  connecting(t('Joining {code}', { code }));
   try {
     await net.join(code, profile);
     if (route.screen === 'home') net.leave(); // cancelled meanwhile
@@ -108,7 +149,7 @@ async function joinTable(rawCode) {
 }
 
 async function openTable(config) {
-  connecting('Opening the table');
+  connecting(t('Opening the table'));
   try {
     await net.createRoom(config, persistence.loadProfile());
     if (route.screen === 'home') net.leave(); // cancelled meanwhile
@@ -120,12 +161,14 @@ async function openTable(config) {
 function leaveTable(error) {
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   net.leave();
+  seen = { state: null, host: null, myTurn: false };
+  PN.hideDealCall();
   navigate('home', { error });
 }
 
 screens.connecting = {
   mount(host, ctx) {
-    host.innerHTML = `<div class="center-msg"><h2>${PN.escapeHtml(ctx.params.text)}</h2><button class="btn btn--ghost">Cancel</button></div>`;
+    host.innerHTML = `<div class="center-msg"><h2>${PN.escapeHtml(ctx.params.text)}</h2><button class="btn btn--ghost">${t('Cancel')}</button></div>`;
     host.querySelector('button').addEventListener('click', () => leaveTable());
     return () => { host.innerHTML = ''; };
   },
