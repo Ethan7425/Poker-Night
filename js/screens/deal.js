@@ -83,7 +83,7 @@ function updateDealCall(state, mine) {
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   const el = document.createElement('div');
   el.className = 'deal deal--call';
-  el.innerHTML = dealHtml(info, { mine: info.dealer.id === PN.net.me });
+  el.innerHTML = `<div class="topbar"><div class="topbar__title"></div></div>${dealHtml(info, { mine: info.dealer.id === PN.net.me })}`;
   onDealt(el, () => { doneKey = info.key; hideDealCall(); });
   document.body.appendChild(el);
   overlay = { el, key: info.key };

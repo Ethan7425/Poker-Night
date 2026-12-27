@@ -55,7 +55,7 @@ async function unlock(key, use, text) {
 
 // The locked cards for a new hand. `pubKeys` is { clientId: public key }.
 async function deal(state, pubKeys, me) {
-  const ids = state.players.filter((p) => p.status !== 'out').map((p) => p.id);
+  const ids = PN.nextHandPlayers(state).map((p) => p.id);
   const deck = PN.shuffledDeck();
   const hole = Object.fromEntries(ids.map((id, i) => [id, [deck[i], deck[i + ids.length]]]));
   const board = deck.slice(ids.length * 2, ids.length * 2 + 5);

@@ -29,14 +29,21 @@ function getNextDealerIndex(players, fromIndex) {
   if (n === 0) return fromIndex;
   for (let i = 1; i <= n; i += 1) {
     const idx = (fromIndex + i) % n;
-    if (players[idx].status !== 'out') return idx;
+    if (isDealtIn(players[idx])) return idx;
   }
   return fromIndex;
 }
 
+const isDealtIn = (p) => p.status !== 'out' && p.status !== 'sitting-out';
+
+// Who gets cards when the next hand starts.
+function nextHandPlayers(state) {
+  return state.players.filter((p) => p.status !== 'out' && !p.kicked && !p.skipNext);
+}
+
 // Seats posting the blinds. Heads-up the dealer is the small blind.
 function getBlindSeats(players, dealerButtonIndex) {
-  const seats = players.map((p, idx) => ({ p, idx })).filter(({ p }) => p.status !== 'out');
+  const seats = players.map((p, idx) => ({ p, idx })).filter(({ p }) => isDealtIn(p));
   const dealerPos = seats.findIndex(({ idx }) => idx === dealerButtonIndex);
   if (seats.length < 2 || dealerPos === -1) return { sbIndex: -1, bbIndex: -1 };
   const sbPos = seats.length === 2 ? dealerPos : (dealerPos + 1) % seats.length;
@@ -170,6 +177,18 @@ function logAction(state, type, payload) {
   return { ...state, actionHistory: [...state.actionHistory, entry] };
 }
 
+// The host folds for a player who isn't there. It may not be their turn, so
+// play only moves on if it was.
+function foldAway(state, playerId) {
+  const { street, bettingClosed, currentPlayerIndex } = state.table;
+  const idx = state.players.findIndex((p) => p.id === playerId);
+  if (!street || bettingClosed || state.players[idx]?.status !== 'active') return state;
+  const next = logAction(updatePlayer(state, playerId, { status: 'folded' }), 'FOLD', { playerId, byHost: true });
+  if (isBettingOver(next)) return closeBetting(next);
+  if (isRoundComplete(next)) return advanceStreet(next);
+  return idx === currentPlayerIndex ? reducer(next, { type: 'PASS_TURN' }) : next;
+}
+
 // ---- blind posting (used internally by START_HAND) ----
 
 function postBlind(state, playerId, amount) {
@@ -196,7 +215,7 @@ function applyPostBlinds(state) {
   const blinds = getActiveBlinds(state);
   const seats = state.players
     .map((p, idx) => ({ p, idx }))
-    .filter(({ p }) => p.status !== 'out');
+    .filter(({ p }) => isDealtIn(p));
   if (seats.length < 2) return { state, bbIndex: state.table.currentPlayerIndex };
 
   const { sbIndex, bbIndex } = getBlindSeats(state.players, state.table.dealerButtonIndex);
@@ -229,6 +248,18 @@ function applyPostBlinds(state) {
   return { state: next, bbIndex };
 }
 
+// Between hands, players the host kicked leave the table. In a tournament
+// they finish right behind everyone still playing.
+function seatKicked(state) {
+  const leaving = state.players.filter((p) => p.kicked && p.status !== 'out');
+  let place = state.players.filter((p) => p.status !== 'out').length;
+  const places = new Map(leaving.sort((a, b) => a.stack - b.stack).map((p) => { place -= 1; return [p.id, place + 1]; }));
+  return updateAllPlayers(state, (p) => (!places.has(p.id) ? {} : {
+    status: 'out',
+    ...(state.meta.mode === 'tournament' ? { eliminated: true, eliminatedAtHand: state.table.handNumber, finishPlace: places.get(p.id) } : {}),
+  }));
+}
+
 // ---- reducer ----
 
 function reducer(state, action) {
@@ -247,9 +278,39 @@ function reducer(state, action) {
       return updatePlayer(state, action.payload.playerId, { status: 'out' });
     }
 
+    // Out of the game until the host lets them back in. Chips they already
+    // put in this hand stay in the pot; if they are all-in they still play it.
+    case 'KICK': {
+      const { playerId } = action.payload;
+      const player = state.players.find((p) => p.id === playerId);
+      if (!player || player.kicked) return state;
+      let next = foldAway(updatePlayer(state, playerId, { kicked: true }), playerId);
+      if (!next.table.street) next = seatKicked(next);
+      return logAction(next, 'KICK', { playerId });
+    }
+
+    // During a hand: folds for them. Between hands: leaves them out of the next.
+    case 'SKIP_HAND': {
+      const { playerId } = action.payload;
+      if (state.table.street) return foldAway(state, playerId);
+      return updatePlayer(state, playerId, { skipNext: true });
+    }
+
+    case 'LET_BACK': {
+      const { playerId } = action.payload;
+      return updatePlayer(state, playerId, (p) => ({
+        kicked: false,
+        skipNext: false,
+        ...(p.kicked && p.status === 'out' && p.stack > 0
+          ? { status: state.table.street ? 'sitting-out' : 'active', eliminated: false, eliminatedAtHand: null, finishPlace: null } : {}),
+      }));
+    }
+
     case 'START_HAND': {
+      if (nextHandPlayers(state).length < 2) return state;
       let next = updateAllPlayers(state, (p) => (p.status === 'out' ? {} : {
-        status: 'active',
+        status: p.skipNext ? 'sitting-out' : 'active',
+        skipNext: false,
         currentBet: 0,
         totalCommittedThisHand: 0,
         handStartStack: p.stack,
@@ -260,9 +321,9 @@ function reducer(state, action) {
       const handNumber = state.table.handNumber + 1;
       const lastDealer = state.table.dealerButtonIndex;
       let dealerButtonIndex = getNextDealerIndex(next.players, lastDealer);
-      if (handNumber === 1) dealerButtonIndex = next.players.findIndex((p) => p.status !== 'out');
+      if (handNumber === 1) dealerButtonIndex = next.players.findIndex(isDealtIn);
       // A cancelled hand is dealt again by the same dealer.
-      else if (state.table.voided && next.players[lastDealer].status !== 'out') dealerButtonIndex = lastDealer;
+      else if (state.table.voided && isDealtIn(next.players[lastDealer])) dealerButtonIndex = lastDealer;
 
       next = {
         ...next,
@@ -314,7 +375,7 @@ function reducer(state, action) {
         lastAction: null,
       }));
       return {
-        ...next,
+        ...seatKicked(next),
         actionHistory: [],
         cards: null,
         table: { ...next.table, street: null, bettingClosed: false, currentRoundHighestBet: 0, minRaiseIncrement: 0, handNumber: next.table.handNumber - 1, voided: true },
@@ -515,6 +576,7 @@ function reducer(state, action) {
         };
       }
 
+      next = seatKicked(next);
       next = {
         ...next,
         pot: { main: 0, sidePots: [] },
@@ -615,6 +677,7 @@ PN.nextStreet = nextStreet;
 PN.getBlindSeats = getBlindSeats;
 PN.getActiveBlinds = getActiveBlinds;
 PN.getNextActivePlayerIndex = getNextActivePlayerIndex;
+PN.nextHandPlayers = nextHandPlayers;
 PN.getNextDealerIndex = getNextDealerIndex;
 PN.getLevelElapsedMs = getLevelElapsedMs;
 PN.computePotSizedRaiseTo = computePotSizedRaiseTo;

@@ -1,11 +1,13 @@
 // The main screen of an online game: you, sitting at the table. Your own 3D
-// chips in front, the other players around the far side. Stays mounted for
-// the whole game and redraws through update(). When the app deals, your two
-// cards sit next to your stack and the board in the middle.
+// chips on the felt, the other players in a row above it, your controls below.
+// Every part has its own space, so nothing can cover anything else. Stays
+// mounted for the whole game and redraws through update(), touching only what
+// changed. When the app deals, the board lies on the felt and your two cards
+// next to your stack.
 (function (PN) {
 const {
   t, net, avatarHtml, escapeHtml, formatMoney, icon, moodFor, playerStatus, seatBadges,
-  spreadStack, takeChips, addChips, countValue, breakdownStack, getBetLimits, vibrate,
+  spreadStack, takeChips, addChips, countValue, breakdownStack, getBetLimits, vibrate, setHtml,
 } = PN;
 
 let lastDealt = null; // the hand whose cards already flew in, across visits
@@ -15,33 +17,46 @@ function mount(root, ctx) {
   el.className = 'live';
   el.innerHTML = `
     <div class="topbar">
-      <button class="icon-btn" data-leave aria-label="${t('Leave the table')}">${icon('back')}</button>
       <div class="topbar__title" data-title></div>
-      <div class="topbar__group">
-        <button class="icon-btn" data-undo aria-label="${t('Undo last action')}">${icon('undo')}</button>
-        <button class="icon-btn" data-list aria-label="${t('Who did what')}">${icon('list')}</button>
-        <button class="icon-btn" data-hands aria-label="${t('Poker hands')}">${icon('cards')}</button>
-        <button class="icon-btn" data-table aria-label="${t('Table overview')}">${icon('table')}</button>
+      <div class="topbar__group" data-tools>
+        <button class="icon-btn" data-undo aria-label="${t('Undo last action')}" hidden>${icon('undo')}</button>
+        <button class="icon-btn" data-menu aria-label="${t('Menu')}">${icon('menu')}</button>
       </div>
     </div>
     <div data-timer></div>
     <div class="live__cols">
-      <div class="live__felt" data-felt>
+      <div class="live__table" data-area>
         <div class="live__seats" data-seats></div>
-        <div class="live__pot" data-pot aria-live="polite"></div>
+        <div class="live__felt" data-felt>
+          <div class="live__mid" data-mid>
+            <div class="live__pot" data-pot aria-live="polite"><span></span><div><b></b><small></small></div></div>
+            <div class="board" data-board hidden></div>
+          </div>
+        </div>
       </div>
-      <div class="live__dock" data-dock></div>
+      <div class="live__dock">
+        <div class="live__me">
+          <div class="live__mine"><div class="live__name" data-name></div><div class="live__stack" data-stack></div></div>
+          <div class="live__hole" data-hole></div>
+          <div class="live__side" data-side></div>
+        </div>
+        <div class="raise-panel__chip-picker" data-picker hidden></div>
+        <div class="live__row live__row--tools" data-tools-row></div>
+        <div class="live__row live__row--main" data-main-row></div>
+      </div>
     </div>
   `;
   root.appendChild(el);
   const $ = (sel) => el.querySelector(sel);
-  $('[data-leave]').addEventListener('click', () => {
-    if (window.confirm(t('Leave the table? Your seat stays, and you can come back with the code.'))) ctx.leaveTable();
-  });
+  $('[data-tools]').insertBefore(PN.chatButton(), $('[data-menu]'));
   $('[data-undo]').addEventListener('click', () => ctx.dispatch({ type: 'UNDO' }));
-  $('[data-list]').addEventListener('click', () => PN.openStatusSheet(net.getState()));
-  $('[data-hands]').addEventListener('click', () => PN.openHandsPage({ mine: myHandName() }));
-  $('[data-table]').addEventListener('click', () => ctx.navigate('overview'));
+  $('[data-menu]').addEventListener('click', () => PN.openMenu([
+    { id: 'table', icon: 'table', label: t(net.isHost() ? 'Table, rebuys, end the game' : 'Table overview'), run: () => ctx.navigate('overview') },
+    ...(net.isHost() ? [{ id: 'people', icon: 'people', label: t('Players: kick, skip, change host'), run: () => PN.openPlayers(ctx, { onPlayFor: playFor }) }] : []),
+    { id: 'list', icon: 'list', label: t('Who did what'), run: () => PN.openStatusSheet(net.getState()) },
+    { id: 'hands', icon: 'cards', label: t('Poker hands'), run: () => PN.openHandsPage({ mine: myHandName() }) },
+    { id: 'leave', icon: 'exit', label: t('Leave the table'), danger: true, run: () => { if (window.confirm(t('Leave the table? Your seat stays, and you can come back with the code.'))) ctx.leaveTable(); } },
+  ]));
   const stopTimer = PN.screens.tournament.mountBlindTimer($('[data-timer]'), ctx);
 
   let state = net.getState();
@@ -58,7 +73,6 @@ function mount(root, ctx) {
   let known = null; // { key, stack, bet } the piles above were built for
   let scene = null;
   let sceneFailed = false;
-  let peek = true; // your cards face up on your own screen
   let actor = null; // whose seat chips fly from: { x, y } on the rim
   const drawn = {}; // what each part last showed, to animate only changes
 
@@ -111,6 +125,7 @@ function mount(root, ctx) {
           onChip: pushChip,
           onBet: pullChip,
           canPlay: () => !canAct(),
+          top: $('[data-mid]'),
         });
       } catch (e) { sceneFailed = true; console.warn('3D chips unavailable', e); }
     }
@@ -179,55 +194,98 @@ function mount(root, ctx) {
     }
   }
 
-  // Where a player sits around the far rim, as x and y on the unit circle.
-  function seatSpot(i) {
+  // Clockwise from your left: the order in which the others act after you.
+  function othersInOrder() {
     const n = state.players.length;
     const meIdx = state.players.findIndex((p) => p.id === viewer()?.id);
-    const others = n - (meIdx >= 0 ? 1 : 0);
-    const k = meIdx >= 0 ? (i - meIdx - 1 + n) % n : i;
-    const spread = others === 1 ? 0.5 : k / (others - 1);
-    // Few players sit across from you; more of them wrap around the sides.
-    // With a board in the middle they keep further up, clear of the cards.
-    const reach = (state.cards ? Math.min(1, 0.28 + others * 0.09) : Math.min(1, 0.45 + others * 0.11)) * Math.PI;
-    const angle = Math.PI - (Math.PI - reach) / 2 - spread * reach;
-    return { x: Math.cos(angle), y: Math.sin(angle) };
+    return Array.from({ length: n }, (_, k) => (meIdx + 1 + k + n) % n).filter((i) => i !== meIdx);
+  }
+
+  // Where a player's chips come from, as x and y seen from the pot.
+  function seatSpot(i) {
+    const others = othersInOrder();
+    const k = others.indexOf(i);
+    return { x: others.length < 2 ? 0 : (k / (others.length - 1)) * 1.6 - 0.8, y: 0.9 };
   }
 
   // The seat that last put chips in, or the one that just won them.
   function lastActor() {
-    const last = [...state.actionHistory].reverse().find((a) => a.payload?.playerId || a.type === 'AWARD_POT');
+    const last = [...state.actionHistory].reverse().find((a) => (a.payload?.playerId && a.type !== 'KICK') || a.type === 'AWARD_POT');
     const id = last?.type === 'AWARD_POT' ? last.payload.awards[0]?.winners[0]?.playerId : last?.payload.playerId;
     const i = state.players.findIndex((p) => p.id === id);
     return i < 0 || id === viewer()?.id ? null : seatSpot(i);
   }
 
   // ---- the other players ----
+
+  // One row if it can be, then the biggest tiles that leave enough felt.
+  function seatFormat(n) {
+    const wide = $('[data-seats]').clientWidth;
+    const high = $('[data-area]').clientHeight;
+    const feltNeeds = state.cards ? 225 : 185;
+    const plan = (name, w, h, felt = feltNeeds) => {
+      const rows = Math.ceil(n / Math.max(1, Math.floor(wide / w)));
+      return { name, rows, cols: Math.ceil(n / rows), fits: rows * h <= high - felt };
+    };
+    const normal = plan('normal', 86, 118);
+    const small = plan('small', 66, 88);
+    const single = [normal, small].find((p) => p.rows === 1 && p.fits);
+    return single || [plan('normal', 86, 118, 380), small].find((p) => p.fits) || plan('tiny', 56, 60);
+  }
+
   function drawSeats() {
-    const meIdx = state.players.findIndex((p) => p.id === viewer()?.id);
-    const n = state.players.length;
-    const full = n > 7;
-    // Clockwise from your left, the order in which they act after you.
-    const others = Array.from({ length: n }, (_, k) => (meIdx + 1 + k + n) % n).filter((i) => i !== meIdx);
-    $('[data-seats]').className = `live__seats ${full ? 'live__seats--full' : ''} ${state.cards ? 'live__seats--cards' : ''}`;
-    $('[data-seats]').innerHTML = others.map((i) => {
+    const host = $('[data-seats]');
+    const others = othersInOrder();
+    const { name: size, cols } = seatFormat(others.length);
+    const winners = state.table.street ? [] : lastWinners().map((w) => w.id);
+    host.className = `live__seats live__seats--${size}`;
+    host.style.setProperty('--cols', cols);
+    const tiles = new Map([...host.children].map((c) => [c.dataset.seat, c]));
+    others.forEach((i, k) => {
       const p = state.players[i];
-      const { tone, label: longLabel } = playerStatus(state, i);
-      const label = full ? PN.shortStatus(state, i) : longLabel;
-      const { x, y } = seatSpot(i);
+      let tile = tiles.get(p.id);
+      tiles.delete(p.id);
+      if (!tile) {
+        tile = document.createElement('button');
+        tile.type = 'button';
+        tile.dataset.seat = p.id;
+        tile.innerHTML = '<span class="tile__name"></span><span class="tile__face"></span><span class="tile__stack"></span><span class="tile__status"></span>';
+      }
+      if (host.children[k] !== tile) host.insertBefore(tile, host.children[k] || null);
+      const { tone, label } = playerStatus(state, i);
+      const said = size === 'normal' && state.players.length < 6 ? label : PN.shortStatus(state, i);
       const shown = state.cards?.shown[p.id];
-      const winner = !state.table.street && lastWinners().some((w) => w.id === p.id);
-      const look = `${tone}/${label}/${p.stack}`;
-      const isNew = drawn[p.id] !== undefined && drawn[p.id] !== look;
-      drawn[p.id] = look;
-      const away = !net.isOnline(p.id) && net.getRoom().seats[p.id] && !net.getRoom().seats[p.id].guest;
-      return `<div class="seat seat--${tone} ${away ? 'is-away' : ''} ${isNew ? 'is-fresh' : ''} ${winner ? 'is-winner' : ''}" style="--x:${x.toFixed(3)};--y:${y.toFixed(3)}">
-        <div class="seat__name">${escapeHtml(p.name)}</div>
-        <div class="seat__face">${avatarHtml(p, { mood: winner ? 'joy' : moodFor(p), live: tone === 'now' || winner })}<div class="seat__badges">${seatBadges(state, i)}</div>
-          ${shown ? `<div class="seat__cards">${shown.map((c) => PN.cardHtml(c)).join('')}</div>` : ''}</div>
-        <div class="seat__stack">${away ? t('Offline') : formatMoney(p.stack)}</div>
-        ${state.table.street && label ? `<span class="status status--${tone}">${label}</span>` : ''}
-      </div>`;
-    }).join('');
+      const winner = winners.includes(p.id);
+      const seat = net.getRoom().seats[p.id];
+      const away = !p.kicked && !net.isOnline(p.id) && !seat?.guest;
+      tile.className = `tile tile--${tone} ${away ? 'is-away' : ''} ${winner ? 'is-winner' : ''}`;
+      tile.setAttribute('aria-label', `${p.name}, ${formatMoney(p.stack)}, ${away ? t('Offline') : label}`);
+      const [name, face, chips, status] = tile.children;
+      setHtml(name, escapeHtml(p.name));
+      setHtml(face, shown ? shown.map((c) => PN.cardHtml(c)).join('')
+        : `${avatarHtml(p, { mood: winner ? 'joy' : moodFor(p), live: tone === 'now' || winner })}<span class="tile__badges">${seatBadges(state, i)}</span>`);
+      // Tiny tiles have one line for both.
+      const pill = state.table.street && said ? `<span class="status status--${tone}">${said}</span>` : '';
+      const gone = away ? `<span class="status status--away">${t('Offline')}</span>` : '';
+      const line = size === 'tiny' ? (gone || pill || formatMoney(p.stack)) : (gone || pill);
+      setHtml(chips, formatMoney(p.stack));
+      if (setHtml(status, line) && drawn[p.id] !== undefined && !PN.calm()) face.firstElementChild?.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.15)' }, { transform: 'scale(1)' }], 420);
+      drawn[p.id] = true;
+    });
+    tiles.forEach((left) => left.remove());
+  }
+
+  $('[data-seats]').addEventListener('click', (e) => {
+    const id = e.target.closest('[data-seat]')?.dataset.seat;
+    if (!id) return;
+    if (net.isHost()) PN.openPlayers(ctx, { only: id, onPlayFor: playFor });
+    else PN.openStatusSheet(net.getState());
+  });
+
+  function playFor(id) {
+    if (current()?.id !== id || !net.isHost()) return;
+    playingFor = id;
+    update();
   }
 
   function lastWinners() {
@@ -245,9 +303,9 @@ function mount(root, ctx) {
     drawn.board = board.length;
     drawn.hand = state.table.handNumber;
     const best = !state.table.street && Object.keys(state.cards.shown).length ? winningCards() : null;
-    return `<div class="board">${Array.from({ length: 5 }, (_, i) => (board[i]
+    return Array.from({ length: 5 }, (_, i) => (board[i]
       ? PN.cardHtml(board[i], `${i >= before ? 'is-dealt' : ''} ${best ? (best.includes(board[i]) ? 'is-best' : 'is-idle') : ''}`).replace('class="', `style="--i:${Math.max(0, i - before)}" class="`)
-      : '<span class="card card--slot"></span>')).join('')}</div>`;
+      : '<span class="card card--slot"></span>')).join('');
   }
 
   function winningCards() {
@@ -276,26 +334,32 @@ function mount(root, ctx) {
     const pot = state.players.reduce((s, p) => s + p.totalCommittedThisHand, 0);
     let note = PN.tableNote(state);
     let big = street ? pot : null;
+    let made = '';
     if (street && !bettingClosed && !state.cards && state.players.every((p) => !p.hasActed)) note = t('{name} deals', { name: escapeHtml(state.players[state.table.dealerButtonIndex]?.name || '') });
     if (!street) {
       const winners = lastWinners();
       if (winners.length) {
-        note = winners.map((w) => (w.id === net.me ? t('You win') : t('{name} wins', { name: escapeHtml(w.name) }))).join(' · ');
+        note = winners.length > 1 ? t('{names} share the pot', { names: winners.map((w) => escapeHtml(w.name)).join(' + ') })
+          : winners[0].id === net.me ? t('You win') : t('{name} wins', { name: escapeHtml(winners[0].name) });
         const { handName } = [...state.actionHistory].reverse().find((a) => a.type === 'AWARD_POT').payload;
-        if (handName) note += `<small>${t(handName)}</small>`;
+        if (handName) made = t(handName);
         big = winners[0].amount;
       }
     }
     const host = $('[data-pot]');
-    host.classList.toggle('live__pot--cards', Boolean(state.cards));
     host.classList.toggle('is-won', !street && big !== null);
-    if (!host.firstChild) host.innerHTML = '<span></span><b></b><div></div>';
-    const [line, amount, board] = host.children;
-    if (line.innerHTML !== note) { line.innerHTML = note; line.animate?.([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], PN.calm() ? 1 : 260); }
-    amount.hidden = big === null;
-    if (big !== null) rollTo(amount, big, street ? '' : '+');
-    const cards = state.cards ? boardHtml() : '';
-    if (drawn.boardHtml !== cards) { board.innerHTML = cards; drawn.boardHtml = cards; }
+    const [line, sum] = host.children;
+    if (setHtml(line, note)) line.animate?.([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], PN.calm() ? 1 : 260);
+    sum.style.visibility = big === null ? 'hidden' : ''; // keeps its place
+    if (big !== null) rollTo(sum.children[0], big, street ? '' : '+');
+    setHtml(sum.children[1], made);
+    const board = $('[data-board]');
+    board.hidden = !state.settings.appCards;
+    if (state.cards) {
+      const cards = boardHtml();
+      const same = `${state.table.handNumber}/${state.cards.board}/${state.table.street}`;
+      if (drawn.boardFor !== same) { board.innerHTML = cards; drawn.boardFor = same; }
+    } else if (!board.firstChild) board.innerHTML = '<span class="card card--slot"></span>'.repeat(5);
   }
 
   // ---- bottom of the screen ----
@@ -327,122 +391,154 @@ function mount(root, ctx) {
     return t('{name} is deciding', { name: escapeHtml(cur.name) });
   }
 
-  function hostButtons() {
+  // The two rows under your name: what to do while waiting, and the main
+  // button or a line saying what everybody waits for.
+  function waitingRows(p) {
+    const button = (what, label, tone = 'btn--primary') => `<button class="btn ${tone}" data-do="${what}">${label}</button>`;
+    const text = (html) => `<p class="live__line">${html}</p>`;
     const { street, bettingClosed } = state.table;
     const cur = current();
+    let main = text(statusLine(p));
     if (net.isHost()) {
       if (!street) {
-        const enough = state.players.filter((p) => p.status !== 'out').length >= 2;
-        return `<button class="btn btn--primary btn--lg btn--block" data-do="deal" ${enough ? '' : 'disabled'}>${enough ? t('Deal next hand') : t('Not enough players')}</button>`;
+        const enough = PN.nextHandPlayers(state).length >= 2;
+        main = `<button class="btn btn--primary" data-do="deal" ${enough ? '' : 'disabled'}>${enough ? t('Deal next hand') : t('Not enough players')}</button>`;
+      } else if (bettingClosed && !state.cards) main = button('award', t('Award the pot'));
+      else if (cur && !net.isOnline(cur.id) && PN.dealer.boardReady(state)) {
+        main = button('playfor', t('Play for {name}', { name: escapeHtml(cur.name) }));
+        if (!net.getRoom().seats[cur.id]?.guest) main = button('skip', t('Skip hand'), '') + main;
       }
-      if (state.cards && (bettingClosed || net.isOnline(cur?.id))) return '';
-      if (bettingClosed) return `<button class="btn btn--primary btn--lg btn--block" data-do="award">${t('Award the pot')}</button>`;
-      if (cur && cur.id !== net.me) return `<button class="btn ${net.isOnline(cur.id) ? 'btn--ghost' : 'btn--primary btn--lg'} btn--block" data-do="playfor">${t('Play for {name}', { name: escapeHtml(cur.name) })}</button>`;
-      return '';
     }
-    return takeoverHtml();
+    return takeoverRows(button, text) || { tools: playHtml(p), main };
   }
 
-  // The host is gone: wait a little, ask, and let the others agree.
-  function takeoverHtml() {
+  // The host is gone: wait a little, ask, and let the others agree or not.
+  function takeoverRows(button, text) {
     const now = net.takeover();
-    if (!now) return '';
-    const line = (text) => `<p class="live__line">${text}</p>`;
-    if (now.waitMs) return line(t('The host is offline. You can ask to take over in {n} s.', { n: Math.ceil(now.waitMs / 1000) }));
+    if (!now) return null;
+    const line = text(statusLine(viewer()));
+    if (now.waitMs) return { tools: text(t('The host is offline. You can ask to take over in {n} s.', { n: Math.ceil(now.waitMs / 1000) })), main: line };
     const count = { n: now.votes, m: now.needed };
-    if (now.by === net.me) return line(t('Waiting for the others to agree ({n} of {m})', count));
+    if (now.by === net.me) return { tools: text(t('Waiting for the others to agree ({n} of {m})', count)), main: button('unclaim', t('Cancel'), '') };
     if (now.by) {
       const name = escapeHtml(state.players.find((p) => p.id === now.by)?.name || '?');
-      return now.voted ? line(t('You agreed ({n} of {m})', count))
-        : `${line(t('{name} wants to run the table', { name }))}<button class="btn btn--primary btn--block" data-do="agree">${t('Agree')}</button>`;
+      if (now.voted === undefined) return { tools: text(t('{name} wants to run the table', { name })), main: button('decline', t('Decline'), '') + button('agree', t('Agree')) };
+      return { tools: text(now.voted ? t('You agreed ({n} of {m})', count) : t('You declined {name}', { name })), main: line };
     }
-    return `<button class="btn btn--block" data-do="claim">${t('Ask to take over as host')}</button>`;
+    if (now.declinedMs) return { tools: text(t('The others said no. You can ask again in {n} s.', { n: Math.ceil(now.declinedMs / 1000) })), main: line };
+    return { tools: text(t('The host is offline.')), main: button('claim', t('Ask to take over as host')) };
   }
 
   // Something to do with your hands while the others think.
   function playHtml(p) {
-    if (sceneFailed || p.stack <= 0) return '';
-    const button = (name, label) => `<button data-play="${name}" aria-label="${label}">${icon(name)}<span>${label}</span></button>`;
-    return `<div class="live__play">${button('shuffle', t('Shuffle'))}${button('spiral', t('Spiral'))}${button('burst', t('Blow up'))}${button('tidy', t('Tidy up'))}</div>`;
+    if (sceneFailed || !p || p.stack <= 0) return '';
+    const button = (name, label) => `<button class="live__toy" data-play="${name}" aria-label="${label}">${icon(name)}<span>${label}</span></button>`;
+    return button('shuffle', t('Shuffle')) + button('spiral', t('Spiral')) + button('burst', t('Blow up')) + button('tidy', t('Tidy up'));
   }
 
-  function myCardsHtml(p) {
-    if (!state.cards || playingFor) return '';
-    if (!state.cards.hands[net.me]) return '';
+  function myCardsHtml() {
+    if (!state.cards || playingFor || !state.cards.hands[net.me]) return '';
     const mine = myCards();
-    const hand = `${state.meta.sessionId}/${state.table.handNumber}`;
-    const fresh = mine && lastDealt !== hand;
-    if (mine) lastDealt = hand;
-    const made = mine && peek ? myHandName() : null;
-    const name = made === 'High card' && !state.cards.board.length ? null : made;
-    return `<button class="hole ${fresh ? 'is-fresh' : ''} ${p.status === 'folded' ? 'is-folded' : ''}" data-do="peek" aria-label="${t(peek ? 'Hide your cards' : 'Show your cards')}">
-      ${[0, 1].map((i) => PN.cardHtml(mine && peek ? mine[i] : null)).join('')}${name ? `<span>${t(name)}</span>` : ''}</button>`;
+    return PN.holeHtml(state, mine);
+  }
+
+  function bettingRows(p) {
+    const main = mainAction(p);
+    const limits = getBetLimits(state, p);
+    const owed = limits.highest - limits.alreadyIn;
+    const add = (amount, label) => `<button class="btn btn--sm" data-add="${amount}">${label}</button>`;
+    return {
+      // Puts the call in front of you without sending it: confirm, or add more
+      // chips to raise on top.
+      tools: `${owed > 0 && owed < p.stack ? add(owed, t('Call')) : ''}${add(limits.minTo - limits.alreadyIn, t('Min'))}${add(limits.potTo - limits.alreadyIn, t('Pot'))}${add(p.stack, t('All-in'))}
+        <button class="btn btn--sm btn--ghost" data-do="clear" aria-label="${t('Take back')}" ${pending.length ? '' : 'disabled'}>${icon('undo')}</button>`,
+      main: `<button class="btn action-btn--fold" data-do="fold">${t('Fold')}</button>
+        <button class="btn action-btn--${main.tone}" data-do="main" ${main.disabled ? 'disabled' : ''}>${main.label}</button>`,
+    };
   }
 
   function drawDock() {
     const p = viewer();
-    const dock = $('[data-dock]');
+    const mine = Boolean(p) && canAct();
+    const i = state.players.indexOf(p);
+    let rows;
     if (!p) {
       const canSit = state.meta.mode === 'cash' && state.players.length < 10;
-      dock.innerHTML = `<p class="live__line">${t('You’re watching this table')}</p>
-        ${canSit ? `<button class="btn btn--primary btn--lg btn--block" data-do="sit">${t('Sit down with {n}', { n: formatMoney(net.getRoom().config?.startingStack || 0) })}</button>` : ''}`;
-    } else {
-      const mine = canAct();
-      const i = state.players.indexOf(p);
-      const main = mine && mainAction(p);
-      const limits = mine && getBetLimits(state, p);
-      dock.innerHTML = `
-        <div class="live__me">
-          <div>
-            <div class="live__name">${playingFor ? t('Playing for {name}', { name: escapeHtml(p.name) }) : t('Your chips')} ${seatBadges(state, i)}</div>
-            <div class="live__stack" data-stack></div>
-          </div>
-          ${myCardsHtml(p)}
-          ${mine ? `<div class="live__turn">${t('Your turn')}</div>` : `<span class="status status--${playerStatus(state, i).tone}">${playerStatus(state, i).label}</span>`}
-        </div>
-        ${mine ? `
-          ${sceneFailed ? '<div class="raise-panel__chip-picker" data-picker></div>' : ''}
-          <div class="live__quick">
-            <button class="btn btn--sm" data-add="${limits.minTo - limits.alreadyIn}">${t('Min')}</button>
-            <button class="btn btn--sm" data-add="${limits.potTo - limits.alreadyIn}">${t('Pot')}</button>
-            <button class="btn btn--sm" data-add="${p.stack}">${t('All-in')}</button>
-            <button class="btn btn--sm btn--ghost" data-do="clear" ${pending.length ? '' : 'disabled'}>${t('Take back')}</button>
-          </div>
-          <div class="live__actions">
-            <button class="btn btn--lg action-btn--fold" data-do="fold">${t('Fold')}</button>
-            <button class="btn btn--lg action-btn--${main.tone}" data-do="main" ${main.disabled ? 'disabled' : ''}>${main.label}</button>
-          </div>${net.isHost() || net.takeover()?.waitMs ? '' : takeoverHtml()}`
-    : `<p class="live__line">${statusLine(p)}</p>${playHtml(p)}${hostButtons()}`}
-        ${playingFor ? `<button class="btn btn--ghost btn--block" data-do="stopfor">${t('Back to my seat')}</button>` : ''}
-      `;
-      const amount = dock.querySelector('[data-stack]');
-      if (drawn.stackOf === p.id) amount.dataset.value = drawn.stack;
+      rows = { tools: '', main: canSit ? `<button class="btn btn--primary" data-do="sit">${t('Sit down with {n}', { n: formatMoney(net.getRoom().config?.startingStack || 0) })}</button>` : '' };
+    } else rows = mine ? bettingRows(p) : waitingRows(p);
+
+    setHtml($('[data-name]'), p ? `<span>${playingFor ? t('Playing for {name}', { name: escapeHtml(p.name) }) : t('Your chips')}</span>${seatBadges(state, i)}` : `<span>${t('You’re watching this table')}</span>`);
+    const amount = $('[data-stack]');
+    if (p) {
+      if (drawn.stackOf !== p.id) delete amount.dataset.value;
       drawn.stackOf = p.id;
-      drawn.stack = p.stack - (mine ? pendingAmount(p) : 0);
-      rollTo(amount, drawn.stack);
-      dock.querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => {
-        scene?.play(b.dataset.play);
-        PN.playChipTick();
-        vibrate(b.dataset.play === 'burst' ? [30, 20, 60] : 12);
-      }));
-      dock.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => pushAmount(Number(b.dataset.add))));
-      const picker = dock.querySelector('[data-picker]');
-      if (picker) {
-        state.settings.chipDenominations.filter((d) => (stack[d.value] || 0) > 0).forEach((d) => {
-          const b = document.createElement('button');
-          b.className = 'chip-picker-btn';
-          b.setAttribute('aria-label', t('Add {n}', { n: d.value }));
-          b.appendChild(PN.createChipEl(d, 46));
-          b.addEventListener('click', () => pushChip(d.value));
-          picker.appendChild(b);
-        });
-      }
+      rollTo(amount, p.stack - (mine ? pendingAmount(p) : 0));
+    } else amount.textContent = '';
+
+    const hole = $('[data-hole]');
+    hole.classList.toggle('is-folded', p?.status === 'folded');
+    setHtml(hole, p ? myCardsHtml() : '');
+    const cards = state.cards && !playingFor && myCards();
+    const hand = `${state.meta.sessionId}/${state.table.handNumber}`;
+    if (cards && lastDealt !== hand) { // fly in once per hand
+      lastDealt = hand;
+      hole.classList.remove('is-fresh');
+      void hole.offsetWidth; // restarts the animation
+      hole.classList.add('is-fresh');
+      setTimeout(() => hole.classList.remove('is-fresh'), 800); // turning them over is not a new deal
     }
-    dock.querySelectorAll('[data-do]').forEach((b) => b.addEventListener('click', () => run(b.dataset.do)));
-    const showing = p && canAct() ? `${state.table.handNumber}/${state.table.street}/${p.id}` : null;
-    dock.classList.toggle('is-steady', drawn.dock === showing);
-    drawn.dock = showing;
+    const open = cards && PN.peek.isOpen(state);
+    const made = open && p?.status !== 'folded' ? myHandName() : null;
+    const name = made === 'High card' && !state.cards.board.length ? null : made;
+    const status = p && playerStatus(state, i);
+    const { highest, alreadyIn } = mine ? getBetLimits(state, p) : {};
+    // One short line under the status: what to do next, else what you hold.
+    const called = mine && pending.length > 0 && highest > alreadyIn && alreadyIn + pendingAmount(p) === highest && pendingAmount(p) < p.stack;
+    const tip = called ? t('+ chips = raise') : name ? t(name) : cards && !open && p?.status !== 'folded' ? t('Tap to look') : '';
+    setHtml($('[data-side]'), !p ? '' : playingFor ? `<button class="btn btn--sm" data-do="stopfor">${t('Back to my seat')}</button>`
+      : `${mine ? `<span class="live__turn">${t('Your turn')}</span>` : `<span class="status status--${status.tone}">${status.label}</span>`}${tip ? `<span class="live__made ${name && !called ? '' : 'is-tip'}">${tip}</span>` : ''}`);
+
+    const tools = $('[data-tools-row]');
+    const main = $('[data-main-row]');
+    tools.classList.toggle('is-betting', mine);
+    main.classList.toggle('is-betting', mine);
+    // Fades, never slides: Chrome can keep the place of a moving row for taps,
+    // so that a button in plain sight doesn't react.
+    const enter = drawn.mine !== mine;
+    drawn.mine = mine;
+    [tools, main].forEach((row, k) => {
+      if (setHtml(row, k ? rows.main : rows.tools)) row.classList.toggle('is-entering', enter);
+    });
+    drawPicker(mine);
   }
+
+  // Flat chips to tap, only on phones that can't show the 3D ones.
+  function drawPicker(mine) {
+    const picker = $('[data-picker]');
+    picker.hidden = !(sceneFailed && mine);
+    if (picker.hidden) return;
+    picker.innerHTML = '';
+    state.settings.chipDenominations.filter((d) => (stack[d.value] || 0) > 0).forEach((d) => {
+      const b = document.createElement('button');
+      b.className = 'chip-picker-btn';
+      b.setAttribute('aria-label', t('Add {n}', { n: d.value }));
+      b.appendChild(PN.createChipEl(d, 40));
+      b.addEventListener('click', () => pushChip(d.value));
+      picker.appendChild(b);
+    });
+  }
+
+  $('.live__dock').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || b.disabled) return;
+    if (b.dataset.do) run(b.dataset.do);
+    if (b.dataset.add) pushAmount(Number(b.dataset.add));
+    if (b.dataset.play) {
+      scene?.play(b.dataset.play);
+      PN.playChipTick();
+      vibrate(b.dataset.play === 'burst' ? [30, 20, 60] : 12);
+    }
+  });
 
   function run(what) {
     if (what === 'fold') act('FOLD');
@@ -450,11 +546,14 @@ function mount(root, ctx) {
     if (what === 'clear') { pending = []; drawChips(); drawDock(); }
     if (what === 'deal') ctx.dispatch({ type: 'START_HAND', payload: {} });
     if (what === 'award') PN.openAwardSheet(ctx, state);
-    if (what === 'playfor') { playingFor = current().id; update(); }
+    if (what === 'playfor') playFor(current()?.id);
+    if (what === 'skip') ctx.dispatch({ type: 'SKIP_HAND', payload: { playerId: current()?.id } });
     if (what === 'stopfor') { playingFor = null; update(); }
     if (what === 'claim') net.askForHost();
-    if (what === 'agree') net.voteForHost();
-    if (what === 'peek') { peek = !peek; drawDock(); }
+    if (what === 'agree') net.voteForHost(true);
+    if (what === 'decline') net.voteForHost(false);
+    if (what === 'unclaim') net.stopAsking();
+    if (what === 'peek') { PN.peek.toggle(state); vibrate(15); }
     if (what === 'sit') ctx.dispatch({ type: 'ADD_PLAYER', payload: { ...ctx.persistence.loadProfile(), id: net.me, startingStack: net.getRoom().config.startingStack } });
   }
 
@@ -465,10 +564,10 @@ function mount(root, ctx) {
     const p = viewer();
     const { street, handNumber } = state.table;
 
-    $('[data-title]').innerHTML = `<small>${net.getRoom().code}</small>${street ? t(PN.STREET_LABELS[street]) : t('Hand {n}', { n: handNumber })}`;
+    setHtml($('[data-title]'), `<small>${net.getRoom().code}</small>${street ? t(PN.STREET_LABELS[street]) : t('Hand {n}', { n: handNumber })}`);
     actor = lastActor();
     if (canAct()) scene?.tidy(); // playtime is over
-    $('[data-undo]').disabled = !net.canUndo();
+    $('[data-undo]').hidden = !net.canUndo();
     el.classList.toggle('is-offline', !net.getRoom().connected);
     if (p) syncChips(p);
     drawChips();
@@ -483,6 +582,7 @@ function mount(root, ctx) {
     if (lastStreet && !street && lastWinners().some((w) => w.id === net.me)) {
       PN.burstConfetti(el);
       PN.playAwardChime();
+      vibrate([30, 40, 30, 40, 90]);
     }
     lastStreet = street;
   }
@@ -500,11 +600,17 @@ function mount(root, ctx) {
   keepAwake();
   el.dataset.offline = t('Reconnecting');
   update();
+  // Turning the phone changes how the others are laid out.
+  const resized = new ResizeObserver(() => { if (state) drawSeats(); });
+  resized.observe($('[data-area]'));
+  const stopPeek = PN.peek.watch(() => { if (state) drawDock(); });
 
   return {
     update,
     unmount: () => {
       document.removeEventListener('visibilitychange', keepAwake);
+      resized.disconnect();
+      stopPeek();
       lock?.release();
       if (stopTimer) stopTimer();
       scene?.destroy();

@@ -4,10 +4,12 @@
 // rooms/<CODE>
 //   meta    { host, owner, createdAt }  owner = who opened the table
 //   config  JSON of the host's game settings
-//   seats   { <playerId>: { name, avatar, colorTag, order, guest } }  lobby
+//   seats   { <playerId>: { name, avatar, colorTag, order, guest, bot } }  lobby
 //   online  { <clientId>: true }  who is connected right now
 //   keys    { <clientId>: public key }  for cards dealt in the app
-//   claim   { by, votes }         somebody asking to replace an absent host
+//   claim   { by, votes }         somebody asking to replace an absent host;
+//                                 votes { id: true to agree, false to decline }
+//   chat    { <key>: { by, name, text, at } }  only with cards in the app
 //   game    { rev, prev, s }      s = JSON of the game state, minus history
 //   undo    { <rev>: { s, prev } } recent states, read only when undoing
 //   log     { <handNumber>: JSON } one entry per finished hand
@@ -24,8 +26,11 @@ const HOSTED_KEY = 'pokerNight.hostedRoom.v1';
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const UNDO_DEPTH = 20;
 const TIMEOUT_MS = 10000;
+const DECLINED_MS = 60000; // wait before asking again after the others said no
+const CHAT_KEEP = 60; // messages a phone loads
+const CHAT_MAX = 200; // letters per message
 const HOST_GRACE_MS = 30000; // how long a host may be away before anyone can take over
-const HOST_ONLY = ['START_HAND', 'AWARD_POT', 'END_BETTING_ROUND', 'REBUY', 'END_SESSION', 'DEAL_BOARD', 'SHOW_CARDS', 'VOID_HAND'];
+const HOST_ONLY = ['START_HAND', 'AWARD_POT', 'END_BETTING_ROUND', 'REBUY', 'END_SESSION', 'DEAL_BOARD', 'SHOW_CARDS', 'VOID_HAND', 'KICK', 'SKIP_HAND', 'LET_BACK'];
 // With cards in the app, going back past these would show or change cards.
 const NO_WAY_BACK = ['START_HAND', 'AWARD_POT', 'DEAL_BOARD', 'SHOW_CARDS', 'VOID_HAND'];
 
@@ -44,6 +49,9 @@ let room = null; // { code, ref, meta, config, seats, online, game, log, connect
 let state = null; // composed game state, or null while in the lobby
 let onChange = () => {};
 let stopListening = () => {};
+let onChat = () => {};
+let onDeclined = () => {};
+let declinedAt = 0;
 
 function isAvailable() {
   return Boolean(PN.DATABASE_URL && window.firebase);
@@ -91,7 +99,10 @@ function changed() {
   state = compose();
   watchHost();
   onChange();
-  if (state) PN.dealer.run({ state, rev: room.game.rev, isHost: isHost(), me, send });
+  if (!state) return;
+  const now = { state, rev: room.game.rev, isHost: isHost(), me, send };
+  PN.dealer.run(now);
+  PN.bots.run({ ...now, isBot });
 }
 
 // ---- joining and leaving ----
@@ -99,7 +110,7 @@ function changed() {
 function listen(code) {
   stopListening();
   const ref = database().ref(`rooms/${code}`);
-  room = { code, ref, meta: null, config: null, seats: {}, online: {}, keys: {}, claim: null, game: null, log: {}, connected: false, hostAwaySince: null };
+  room = { code, ref, meta: null, config: null, seats: {}, online: {}, keys: {}, claim: null, game: null, log: {}, chat: [], connected: false, hostAwaySince: null };
   const current = room;
   const subs = [];
   const on = (target, event, fn) => {
@@ -115,6 +126,16 @@ function listen(code) {
   on(ref.child('claim'), 'value', (s) => { current.claim = s.val(); });
   on(ref.child('game'), 'value', (s) => { current.game = s.val(); current.gameLoaded = true; });
   ['child_added', 'child_changed'].forEach((ev) => on(ref.child('log'), ev, (s) => { current.log[s.key] = s.val(); }));
+  // Chat doesn't touch the game, so it doesn't redraw it either.
+  const chat = ref.child('chat').limitToLast(CHAT_KEEP);
+  const hear = (s) => {
+    const { by, name, text, at } = s.val() || {};
+    if (room !== current || !text) return;
+    current.chat = [...current.chat, { key: s.key, by, name: String(name || '?'), text: String(text).slice(0, CHAT_MAX), at }].slice(-CHAT_KEEP);
+    onChat();
+  };
+  chat.on('child_added', hear);
+  subs.push(() => chat.off('child_added', hear));
   // Firebase drops this flag by itself when the phone goes away.
   const mine = ref.child(`online/${me}`);
   on(database().ref('.info/connected'), 'value', (s) => {
@@ -167,7 +188,8 @@ async function join(rawCode, profile) {
 }
 
 function leave() {
-  PN.dealer.run({}); // stops anything it still had planned
+  PN.dealer.run({}); // stops anything they still had planned
+  PN.bots.run({});
   if (room) {
     const { ref, game } = room;
     ref.child(`online/${me}`).onDisconnect().cancel();
@@ -195,6 +217,15 @@ function addGuest(profile) {
   return room.ref.child(`seats/${PN.nextId('g')}`).set(seatFrom(profile, order, { guest: true }));
 }
 
+const isBot = (id) => Boolean(room?.seats[id]?.bot);
+
+function addBot() {
+  const taken = seatList();
+  if (!isHost() || !room.config?.appCards || taken.length >= 10) return;
+  const order = 1 + Math.max(-1, ...taken.map((s) => s.order));
+  room.ref.child(`seats/${PN.nextId('b')}`).set(seatFrom(PN.bots.profile(taken), order, { bot: true }));
+}
+
 function updateSeat(profile) {
   return room.ref.child(`seats/${me}`).update({ name: profile.name, avatar: profile.avatar, colorTag: profile.colorTag });
 }
@@ -210,10 +241,26 @@ function setSeatOrder(ids) {
   return room.ref.child('seats').update(Object.fromEntries(here.map((id, i) => [`${id}/order`, i])));
 }
 
+// ---- chat ----
+
+const canChat = () => Boolean(room?.config?.appCards && (room.seats[me] || state?.players.some((p) => p.id === me)));
+
+async function say(raw) {
+  const text = String(raw).trim().slice(0, CHAT_MAX);
+  if (!text || !canChat()) return false;
+  const name = state?.players.find((p) => p.id === me)?.name || room.seats[me]?.name || '?';
+  const ref = room.ref.child('chat');
+  // Long evenings: the oldest messages go once everyone has plenty to scroll.
+  if (room.chat.length >= CHAT_KEEP) ref.child(room.chat[0].key).remove();
+  await withTimeout(ref.push({ by: me, name, text, at: window.firebase.database.ServerValue.TIMESTAMP }));
+  return true;
+}
+
 // ---- who is host ----
 //
 // The host's phone deals and awards pots, so it can't be grabbed: the host
 // has to be gone for a while and most of the players still here must agree.
+// Once enough of them decline, the question goes away for a minute.
 // Whoever opened the table can always take it back.
 
 function hostOnline() {
@@ -234,14 +281,16 @@ function watchHost() {
   const tick = () => {
     if (!room?.hostAwaySince) return;
     onChange();
-    if (Date.now() - room.hostAwaySince < HOST_GRACE_MS + 1000) graceTimer = setTimeout(tick, 1000);
+    const quietUntil = Math.max(room.hostAwaySince + HOST_GRACE_MS, declinedAt + DECLINED_MS);
+    if (Date.now() < quietUntil + 1000) graceTimer = setTimeout(tick, 1000);
   };
   graceTimer = setTimeout(tick, 1000);
+  room.tickGrace = tick;
 }
 
 // Players at the table whose phone is connected.
 function voters() {
-  return (state?.players || []).filter((p) => room.online[p.id] && p.id !== room.meta.host).map((p) => p.id);
+  return (state?.players || []).filter((p) => room.online[p.id] && !p.kicked && p.id !== room.meta.host).map((p) => p.id);
 }
 
 // null while the host is around, else where taking over stands.
@@ -251,27 +300,44 @@ function takeover() {
   const claim = room.claim && room.online[room.claim.by] ? room.claim : null;
   return {
     waitMs: Math.max(0, HOST_GRACE_MS - (Date.now() - room.hostAwaySince)),
+    declinedMs: Math.max(0, DECLINED_MS - (Date.now() - declinedAt)),
     by: claim?.by || null,
-    voted: Boolean(claim?.votes?.[me]),
-    votes: here.filter((id) => claim?.votes?.[id]).length,
+    voted: claim?.votes?.[me], // true, false or undefined
+    votes: here.filter((id) => claim?.votes?.[id] === true).length,
+    against: here.filter((id) => claim?.votes?.[id] === false).length,
+    voters: here.length,
     needed: Math.floor(here.length / 2) + 1,
   };
 }
 
 function askForHost() {
   const now = takeover();
-  if (!now || now.waitMs) return null;
-  return room.ref.child('claim').transaction((cur) => (cur && room.online[cur.by] ? undefined : { by: me, votes: { [me]: true } }));
+  if (!now || now.waitMs || now.declinedMs) return null;
+  return room.ref.child('claim').transaction((cur) => (cur && room.online[cur.by] ? undefined : { by: me, votes: { [me]: true } }))
+    .catch((e) => { if (e.message !== 'set') throw e; }); // alone at the table: agreed and cleared before it was saved
 }
 
-function voteForHost() {
-  if (room.claim) room.ref.child(`claim/votes/${me}`).set(true);
+function voteForHost(agree) {
+  if (room.claim) room.ref.child(`claim/votes/${me}`).set(Boolean(agree));
+}
+
+function stopAsking() {
+  if (room.claim?.by === me) room.ref.child('claim').remove();
 }
 
 // Runs on the phone of the player who asked.
 function finishClaim() {
   const now = takeover();
-  if (!now || now.waitMs || now.by !== me || now.votes < now.needed) return;
+  if (!now || now.waitMs || now.by !== me) return;
+  if (now.voters - now.against < now.needed) {
+    declinedAt = Date.now();
+    clearTimeout(graceTimer);
+    graceTimer = setTimeout(room.tickGrace, 1000);
+    stopAsking();
+    onDeclined();
+    return;
+  }
+  if (now.votes < now.needed) return;
   setHost(me, room.meta.host);
 }
 
@@ -286,7 +352,7 @@ const isOwner = () => room?.meta?.owner === me;
 const canPassHost = () => !(state?.cards && state.table.street);
 
 function passHost(id) {
-  if ((isHost() || isOwner()) && canPassHost()) setHost(id);
+  if ((isHost() || isOwner()) && canPassHost() && !isBot(id)) setHost(id);
 }
 
 async function startGame() {
@@ -299,7 +365,7 @@ async function startGame() {
   });
   s = PN.reducer(s, await withCards(s, { type: 'START_HAND', payload: {} }));
   const res = await room.ref.child('game').transaction((cur) => (cur ? undefined : { rev: 1, prev: 0, s: pack(s) }));
-  if (res.committed) PN.reportLaunch(s);
+  if (res.committed && !seatList().some((seat) => seat.bot)) PN.reportLaunch(s); // tests don't count
 }
 
 // ---- playing ----
@@ -365,7 +431,7 @@ function canUndo() {
   if (!room?.game?.prev || !state) return false;
   if (isHost() && !state.cards) return true;
   const last = [...state.actionHistory].reverse().find((a) => a.type !== 'END_BETTING_ROUND');
-  return Boolean(state.table.street) && last?.payload?.playerId === me;
+  return Boolean(state.table.street) && last?.payload?.playerId === me && !last.payload.byHost && last.type !== 'KICK';
 }
 
 PN.net = {
@@ -373,21 +439,29 @@ PN.net = {
   isAvailable,
   savedRoom: () => localStorage.getItem(ROOM_KEY),
   subscribe: (fn) => { onChange = fn; },
+  onChat: (fn) => { onChat = fn; },
+  onDeclined: (fn) => { onDeclined = fn; },
+  canChat,
+  say,
+  CHAT_MAX,
   getRoom: () => room,
   getState: () => state,
   isHost,
-  isOnline: (id) => Boolean(room?.online[id]),
+  isOnline: (id) => Boolean(room?.online[id]) || isBot(id),
+  isBot,
   seatList,
   createRoom,
   join,
   leave,
   addGuest,
+  addBot,
   updateSeat,
   removeSeat,
   setSeatOrder,
   takeover,
   askForHost,
   voteForHost,
+  stopAsking,
   passHost,
   canPassHost,
   isOwner,

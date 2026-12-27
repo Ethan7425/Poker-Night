@@ -10,16 +10,12 @@ const FR = {
   // home, profile
   'Create your player': 'Crée ton joueur',
   'Edit name and avatar': 'Modifier le nom et l’avatar',
-  'Pick a name and a face': 'Choisis un nom et une tête',
   'Everyone on their phone': 'Chacun sur son téléphone',
-  'Start a table': 'Ouvrir une table',
   CODE: 'CODE',
   'Table code': 'Code de la table',
   Join: 'Rejoindre',
   'Not connected yet. Add the Firebase address in js/config.js (steps in FIREBASE.md).': 'Pas encore connecté. Ajoute l’adresse Firebase dans js/config.js (étapes dans FIREBASE.md).',
-  'One phone, passed around': 'Un seul téléphone qui tourne',
   'Resume the game in progress': 'Reprendre la partie en cours',
-  'New one-phone game': 'Nouvelle partie à un téléphone',
   'Poker hands': 'Les mains au poker',
   'This replaces the one-phone game in progress. Continue?': 'Cela remplace la partie en cours sur ce téléphone. Continuer ?',
   Language: 'Langue',
@@ -32,6 +28,8 @@ const FR = {
   Back: 'Retour',
   Cancel: 'Annuler',
   Close: 'Fermer',
+
+  'New game': 'Nouvelle partie', 'A friend already opened a table?': 'Un ami a déjà ouvert une table ?', Menu: 'Menu',
 
   // avatar editor
   Who: 'Qui', Hair: 'Cheveux', Eyes: 'Yeux', Mouth: 'Bouche', Beard: 'Barbe', Glasses: 'Lunettes', Hat: 'Chapeau', Outfit: 'Tenue', Color: 'Couleur',
@@ -51,10 +49,13 @@ const FR = {
   'Tap a face to change it. Seat players in table order: the first one deals.': 'Touche une tête pour la changer. Mets les joueurs dans l’ordre de la table : le premier distribue.',
   Name: 'Nom', '+ Add player': '+ Ajouter un joueur', 'Player {n}': 'Joueur {n}', Player: 'Joueur',
   'Change avatar': 'Changer l’avatar', 'Starting chips': 'Jetons de départ', 'Remove player': 'Retirer le joueur', Remove: 'Retirer',
-  'How are the cards dealt?': 'Qui donne les cartes ?',
-  'Real cards': 'Vraies cartes', 'We’re around a table with a real deck. The app handles the chips.': 'On est autour d’une table avec un vrai jeu. L’appli gère les jetons.',
-  'Cards in the app': 'Cartes dans l’appli', 'Play from anywhere. Cards are dealt on each phone and the winner is found for you.': 'Jouez à distance. Chacun reçoit ses cartes sur son téléphone et l’appli trouve le gagnant.',
-  'What’s in the chip box?': 'Qu’est-ce qu’il y a dans la mallette ?',
+  'Real cards': 'Vraies cartes',
+  'Cards in the app': 'Cartes dans l’appli',
+  Game: 'Partie', 'How do you want to play?': 'Comment voulez-vous jouer ?', 'Chip colors and values': 'Couleurs et valeurs des jetons',
+  'Everyone on their phone, near or far. The app deals and finds the winner.': 'Chacun sur son téléphone, même à distance. L’appli donne les cartes et trouve le gagnant.',
+  'Real cards, one phone each': 'Vraies cartes, un téléphone chacun', 'Around a table with a real deck. The phones handle the chips and bets.': 'Autour d’une table avec un vrai jeu. Les téléphones gèrent les jetons et les mises.',
+  'Real cards, a single phone': 'Vraies cartes, un seul téléphone', 'One phone is passed around the table. Works without internet.': 'Un téléphone fait le tour de la table. Marche sans internet.',
+  'Needs the https address of the site.': 'Il faut l’adresse https du site.',
   'Match the colors and values to your real chips.': 'Reprends les couleurs et les valeurs de tes vrais jetons.',
   'Pick the colors and values you like.': 'Choisis les couleurs et les valeurs que tu veux.',
   '+ Add denomination': '+ Ajouter une valeur', 'A starting stack looks like this': 'Un tapis de départ ressemble à ça',
@@ -73,10 +74,10 @@ const FR = {
   '{n} at the table': '{n} à la table',
   'Drag to match who sits where, clockwise. The first one deals.': 'Fais glisser pour suivre les places, dans le sens horaire. Le premier distribue.',
   'The host puts everyone in table order.': 'L’hôte met tout le monde dans l’ordre de la table.',
-  Host: 'Hôte', You: 'Toi', 'No phone': 'Sans téléphone', Offline: 'Hors ligne', 'Deals first': 'Donneur',
+  Host: 'Hôte', You: 'Toi', 'No phone': 'Sans téléphone', Offline: 'Hors ligne', Virtual: 'Virtuel', 'Add a virtual player': 'Ajouter un joueur virtuel', 'Debug on': 'Debug activé', 'Debug off': 'Debug désactivé', 'Deals first': 'Donneur',
   'Move {name}': 'Déplacer {name}', 'Move {name} up': 'Monter {name}', 'Move {name} down': 'Descendre {name}', 'Remove {name}': 'Retirer {name}',
   'Shuffle seats': 'Mélanger les places', 'Add someone without a phone': 'Ajouter quelqu’un sans téléphone',
-  '{stack} chips each · blinds {blinds}': '{stack} jetons chacun · blinds {blinds}', '{blinds}, going up': '{blinds}, qui montent',
+  'Blinds {blinds}': 'Blinds {blinds}', '{blinds}, going up': '{blinds}, qui montent',
   'Cards dealt in the app': 'Cartes dans l’appli',
   'Waiting for one more player': 'Il manque un joueur', 'Getting the cards ready': 'Préparation des cartes',
   'Waiting for {name} to deal': 'On attend que {name} distribue', 'the host': 'l’hôte',
@@ -121,14 +122,28 @@ const FR = {
   'Deal next hand': 'Distribuer la main suivante', 'Not enough players': 'Pas assez de joueurs', 'Award the pot': 'Donner le pot', 'Play for {name}': 'Jouer pour {name}', 'Back to my seat': 'Revenir à ma place',
   'You’re watching this table': 'Tu regardes cette table', 'Sit down with {n}': 'S’asseoir avec {n}',
   Shuffle: 'Riffle', Spiral: 'Spirale', 'Blow up': 'Exploser', 'Tidy up': 'Ranger',
-  'Your cards': 'Tes cartes', 'Hide your cards': 'Cacher tes cartes', 'Show your cards': 'Voir tes cartes',
+  Call: 'Suivre', 'Add chips to raise': 'Ajoute des jetons pour relancer', '+ chips = raise': '+ jetons = relance', 'Tap to look': 'Touche pour voir',
+  'Hide your cards': 'Cacher tes cartes', 'Show your cards': 'Voir tes cartes',
+
+  'Table, rebuys, end the game': 'Table, rachats, fin de partie', 'Players: kick, skip, change host': 'Joueurs : exclure, passer, changer d’hôte',
+  '{names} share the pot': '{names} partagent le pot', 'Skip hand': 'Passer sa main',
+
+  // chat
+  Chat: 'Discussion', 'Chat, {n} new': 'Discussion, {n} non lus', 'Say something': 'Écris un message', Send: 'Envoyer', 'Nobody said anything yet.': 'Personne n’a encore rien dit.', 'Message not sent': 'Message non envoyé',
+
+  // the host's tools for players
+  Online: 'En ligne', Removed: 'Exclu', 'Skips a hand': 'Passe une main', Waits: 'Attend', 'Removed from the game': 'Exclu de la partie',
+  'Kick, skip, or pick another host': 'Exclure, passer une main ou changer d’hôte', 'Play this turn for them': 'Jouer ce tour à sa place',
+  'Skip this hand': 'Exclure de cette main', 'Skip the next hand': 'Exclure de la prochaine main', 'Deal them in after all': 'Le remettre dans la main', 'Let back in': 'Laisser revenir', 'Make host': 'Nommer hôte', Kick: 'Exclure', 'Kick from the game': 'Exclure de la partie',
+  'Kick {name} from the game? You can let them back in later.': 'Exclure {name} de la partie ? Tu pourras le laisser revenir plus tard.', 'The host can change between hands.': 'L’hôte peut changer entre deux mains.',
+  'The host removed you from the game.': 'L’hôte t’a exclu de la partie.', 'The host skipped you this hand': 'L’hôte a passé ta main', '{name} is skipped this hand': '{name} passe cette main', '{name} was removed from the game': '{name} est exclu de la partie',
 
   // host role
   'The host is offline. You can ask to take over in {n} s.': 'L’hôte est hors ligne. Tu pourras demander sa place dans {n} s.',
   'Ask to take over as host': 'Demander à devenir l’hôte',
   'Waiting for the others to agree ({n} of {m})': 'On attend l’accord des autres ({n} sur {m})',
   '{name} wants to run the table': '{name} veut gérer la table', Agree: 'D’accord', 'You agreed ({n} of {m})': 'Tu es d’accord ({n} sur {m})',
-  'Change host': 'Changer d’hôte', 'Who runs the table?': 'Qui gère la table ?', 'They will deal, award pots and add rebuys.': 'Cette personne distribue, donne les pots et ajoute les rachats.', 'Nobody else is online.': 'Personne d’autre n’est en ligne.',
+  'The host is offline.': 'L’hôte est hors ligne.', Decline: 'Refuser', 'You declined {name}': 'Tu as refusé {name}', 'The others said no for now': 'Les autres ont refusé pour l’instant', 'The others said no. You can ask again in {n} s.': 'Les autres ont refusé. Tu pourras redemander dans {n} s.',
   'Take the host role back': 'Reprendre le rôle d’hôte', 'You can take it back between hands.': 'Tu pourras le reprendre entre deux mains.',
 
   // overview, award

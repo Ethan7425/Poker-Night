@@ -40,7 +40,8 @@ function navigate(screen, params = {}) {
   route = { screen: target, params };
   render();
   if (isNew) root.firstElementChild?.animate(
-    [{ opacity: 0, transform: 'translateY(14px) scale(0.985)' }, { opacity: 1, transform: 'none' }],
+    // The live table changes while it appears: see the note on fading there.
+    target === 'live' ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(14px) scale(0.985)' }, { opacity: 1, transform: 'none' }],
     { duration: PN.calm() ? 1 : 320, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
   );
 }
@@ -51,6 +52,7 @@ function render() {
     mounted = null;
   }
   root.innerHTML = '';
+  requestAnimationFrame(PN.placeToast);
   const online = Boolean(net.getRoom());
   const store = online ? onlineStore : localStore;
   const result = screens[route.screen].mount(root, {
@@ -124,11 +126,18 @@ net.subscribe(() => {
   else if (!room.meta || !room.seatsLoaded || !room.gameLoaded) return; // still loading
   else if (!room.seats[net.me]) { leaveTable(t('The host removed you from the table.')); return; }
 
+  if (state?.players.find((p) => p.id === net.me)?.kicked) { leaveTable(t('The host removed you from the game.')); return; }
+
   if (!allowed.includes(route.screen)) navigate(allowed[0]);
   else if (mounted?.update) mounted.update();
   else if (route.screen === 'overview' && drawnFor() !== seen.drawn) render();
   followTable(room, state);
+  PN.updatePlayers();
+  PN.updateChat();
+  PN.placeToast();
 });
+net.onChat(PN.updateChat);
+net.onDeclined(() => PN.toast(t('The others said no for now'), { tone: 'fold' }));
 
 function connecting(text) {
   route = { screen: 'connecting', params: { text } };

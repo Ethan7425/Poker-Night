@@ -31,7 +31,7 @@ function mount(root, ctx) {
   PN.mountAvatarEditor(el.querySelector('[data-editor]'), me);
 
   const input = el.querySelector('.profile__name');
-  el.querySelector('[data-back]').addEventListener('click', () => ctx.navigate('home'));
+  el.querySelector('[data-back]').addEventListener('click', () => ctx.navigate(next || 'home'));
   el.addEventListener('submit', (e) => {
     e.preventDefault();
     const name = input.value.trim();

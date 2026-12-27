@@ -22,7 +22,7 @@ function mount(root, ctx) {
     <div class="topbar">
       <button class="icon-btn" data-leave aria-label="${t('Leave the table')}">${icon('back')}</button>
       <div class="topbar__title">${t('Waiting for players')}</div>
-      <button class="icon-btn" data-hands aria-label="${t('Poker hands')}">${icon('cards')}</button>
+      <div class="topbar__group" data-tools><button class="icon-btn" data-hands aria-label="${t('Poker hands')}">${icon('cards')}</button></div>
     </div>
     <div class="lobby__body scroll-y">
       <div class="lobby__ticket">
@@ -39,6 +39,7 @@ function mount(root, ctx) {
   `;
   root.appendChild(el);
 
+  el.querySelector('[data-tools]').prepend(PN.chatButton());
   el.querySelector('[data-leave]').addEventListener('click', () => ctx.leaveTable());
   el.querySelector('[data-hands]').addEventListener('click', () => PN.openHandsPage());
   el.querySelector('[data-share]').addEventListener('click', async (e) => {
@@ -47,6 +48,17 @@ function mount(root, ctx) {
       if (navigator.share) await navigator.share({ title: 'Poker Night', text: t('Join table {code}', { code }), url });
       else { await navigator.clipboard.writeText(url); e.target.textContent = t('Link copied'); }
     } catch { /* closed the share sheet */ }
+  });
+
+  // Debug: five quick taps on the title show or hide the virtual players button.
+  let taps = [];
+  el.querySelector('.topbar__title').addEventListener('click', () => {
+    if (!net.isHost() || !net.getRoom().config?.appCards) return;
+    taps = [...taps.filter((at) => Date.now() - at < 2500), Date.now()];
+    if (taps.length < 5) return;
+    taps = [];
+    PN.toast(PN.bots.toggleDebug() ? t('Debug on') : t('Debug off'));
+    update();
   });
 
   function addGuest() {
@@ -73,6 +85,7 @@ function mount(root, ctx) {
   let dragging = false;
 
   function startDrag(e, row) {
+    if (dragging) return; // a second finger
     e.preventDefault();
     const list = row.parentElement;
     const step = row.offsetHeight;
@@ -87,8 +100,10 @@ function mount(root, ctx) {
     PN.vibrate(10);
 
     const move = (ev) => {
-      const dy = ev.clientY - startY + el.querySelector('.lobby__body').scrollTop - startScroll;
-      row.style.transform = `translateY(${dy}px) scale(1.03)`;
+      const pulled = ev.clientY - startY + el.querySelector('.lobby__body').scrollTop - startScroll;
+      // Never further than the first or the last place.
+      const dy = Math.max(-from * step, Math.min((rows.length - 1 - from) * step, pulled));
+      row.style.transform = `translateY(${dy}px)`;
       const next = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / step)));
       if (next === to) return;
       to = next;
@@ -103,6 +118,8 @@ function mount(root, ctx) {
       row.removeEventListener('pointermove', move);
       row.removeEventListener('pointerup', end);
       row.removeEventListener('pointercancel', end);
+      row.removeEventListener('lostpointercapture', end);
+      if (!dragging) return;
       dragging = false;
       if (ev.type === 'pointerup' && to !== from) moveSeat(from, to);
       update();
@@ -110,6 +127,7 @@ function mount(root, ctx) {
     row.addEventListener('pointermove', move);
     row.addEventListener('pointerup', end);
     row.addEventListener('pointercancel', end);
+    row.addEventListener('lostpointercapture', end);
   }
 
   function moveSeat(from, to) {
@@ -145,7 +163,7 @@ function mount(root, ctx) {
           <span class="lobby__place">${i + 1}</span>
           ${avatarHtml(s)}
           <div class="lobby__who"><b>${escapeHtml(s.name)}</b><small>${[
-            i === 0 && t('Deals first'), s.id === meta?.host && t('Host'), s.id === net.me && t('You'), s.guest && t('No phone'),
+            i === 0 && t('Deals first'), s.id === meta?.host && t('Host'), s.id === net.me && t('You'), s.guest && t('No phone'), s.bot && t('Virtual'),
             !s.guest && !net.isOnline(s.id) && t('Offline'),
           ].filter(Boolean).join(' · ')}</small></div>
           ${host && s.id !== net.me ? `<button class="remove-btn" data-remove="${escapeHtml(s.id)}" aria-label="${t('Remove {name}', { name: escapeHtml(s.name) })}">${icon('close')}</button>` : ''}
@@ -156,6 +174,7 @@ function mount(root, ctx) {
         </li>`).join('')}
       </ol>
       ${host && !appCards && seats.length < 10 ? `<button class="btn btn--ghost btn--block" data-guest>${t('Add someone without a phone')}</button>` : ''}
+      ${host && appCards && PN.bots.isDebug() && seats.length < 10 ? `<button class="btn btn--ghost btn--block" data-bot>${t('Add a virtual player')}</button>` : ''}
     `;
     known = new Set(seats.map((s) => s.id));
     list.querySelectorAll('[data-move]').forEach((b) => b.addEventListener('click', () => {
@@ -165,6 +184,7 @@ function mount(root, ctx) {
     list.querySelectorAll('[data-grip]').forEach((g) => g.addEventListener('pointerdown', (e) => startDrag(e, g.closest('.lobby__seat'))));
     list.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => net.removeSeat(b.dataset.remove)));
     list.querySelector('[data-guest]')?.addEventListener('click', addGuest);
+    list.querySelector('[data-bot]')?.addEventListener('click', net.addBot);
     list.querySelector('[data-mix]')?.addEventListener('click', shuffleSeats);
     if (hadFocus?.move) list.querySelector(`[data-move="${hadFocus.move}"][data-by="${hadFocus.by}"]`)?.focus();
 
@@ -173,10 +193,10 @@ function mount(root, ctx) {
     if (config) {
       const first = config.tournament.blindSchedule[0];
       const blinds = config.mode === 'cash' ? `${config.cash.smallBlind}/${config.cash.bigBlind}` : t('{blinds}, going up', { blinds: `${first.small}/${first.big}` });
-      rules = t('{stack} chips each · blinds {blinds}', { stack: PN.formatMoney(config.startingStack), blinds });
+      rules = t('Blinds {blinds}', { blinds });
       if (appCards) rules += ` · ${t('Cards dealt in the app')}`;
     }
-    const keysMissing = appCards && seats.some((s) => !keys[s.id]);
+    const keysMissing = appCards && seats.some((s) => !s.bot && !keys[s.id]);
     const startLabel = seats.length < 2 ? t('Waiting for one more player') : keysMissing ? t('Getting the cards ready') : t('Deal the first hand');
     footer.innerHTML = `<p>${rules}</p>${host
       ? `<button class="btn btn--primary btn--lg btn--block" data-start ${seats.length < 2 || keysMissing ? 'disabled' : ''}>${startLabel}</button>`

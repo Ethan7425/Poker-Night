@@ -130,6 +130,38 @@ function openHandsPage({ mine = null } = {}) {
   sheet.body.querySelector('.is-mine')?.scrollIntoView({ block: 'center' });
 }
 
-Object.assign(PN, { shuffledDeck, bestHand, compareScores, handName, decidePots, cardHtml, openHandsPage });
+// ---- your own two cards ----
+// They lie face down. A tap turns them over for a few seconds, so nobody reads
+// them over your shoulder. Shared by every screen that shows them.
+const PEEK_MS = 5000;
+let openHand = null; // the hand they are face up for
+let peekTimer = null;
+const watchers = new Set();
+
+function setPeek(hand) {
+  clearTimeout(peekTimer);
+  openHand = hand;
+  if (hand) peekTimer = setTimeout(() => setPeek(null), PEEK_MS);
+  watchers.forEach((fn) => fn());
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && openHand) setPeek(null); });
+
+const handKey = (state) => `${state.meta.sessionId}/${state.table.handNumber}`;
+const peek = {
+  // At a showdown everybody sees them anyway.
+  isOpen: (state) => openHand === handKey(state) || Boolean(state.cards?.shown[PN.net.me]),
+  toggle: (state) => { if (!state.cards?.shown[PN.net.me]) setPeek(openHand === handKey(state) ? null : handKey(state)); },
+  // Returns how to stop listening.
+  watch: (fn) => { watchers.add(fn); return () => watchers.delete(fn); },
+};
+
+// `cards`: your two cards, or null while they are being opened.
+function holeHtml(state, cards) {
+  const up = peek.isOpen(state);
+  return `<button class="hole ${up ? 'is-up' : ''}" data-do="peek" aria-label="${t(up ? 'Hide your cards' : 'Show your cards')}">
+    ${[0, 1].map((i) => cardHtml(cards && up ? cards[i] : null)).join('')}</button>`;
+}
+
+Object.assign(PN, { peek, holeHtml, shuffledDeck, bestHand, compareScores, handName, decidePots, cardHtml, openHandsPage });
 
 })(window.PN = window.PN || {});

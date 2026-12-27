@@ -43,7 +43,7 @@ function mount(root, ctx) {
       <div class="topbar__title">${t('Hand {n}', { n: state.table.handNumber })} · ${t(PN.STREET_LABELS[street])}</div>
       <div class="topbar__group">
         <button class="icon-btn" data-hands aria-label="${t('Poker hands')}">${icon('cards')}</button>
-        <button class="icon-btn" data-undo-btn aria-label="${t('Undo last action')}" ${ctx.store.canUndo() ? '' : 'disabled'}>${icon('undo')}</button>
+        <button class="icon-btn" data-undo-btn aria-label="${t('Undo last action')}" ${ctx.store.canUndo() ? '' : 'hidden'}>${icon('undo')}</button>
       </div>
     `;
     topbar.querySelector('[data-overview-btn]').addEventListener('click', () => {
@@ -182,8 +182,12 @@ function mount(root, ctx) {
 
   function openRaisePanel(actions, state, player) {
     const denominations = [...state.settings.chipDenominations].sort((a, b) => a.value - b.value);
-    const { isBet, alreadyIn, minTo, potTo, maxTo } = getBetLimits(state, player);
+    const { isBet, highest, alreadyIn, minTo, potTo, maxTo } = getBetLimits(state, player);
     const maxAdd = maxTo - alreadyIn;
+
+    // Start from the call, then add chips on top of it.
+    const canCallFirst = highest > alreadyIn && highest < maxTo;
+    const isCall = () => canCallFirst && total() === highest;
 
     let addedAmount = 0;
     let pileChips = []; // literal denominations added, in click order — what's shown in the pile
@@ -200,6 +204,7 @@ function mount(root, ctx) {
       <div class="raise-panel__pile" data-pile></div>
       <div class="raise-panel__hint" data-hint></div>
       <div class="raise-panel__shortcuts">
+        ${canCallFirst ? `<button class="btn btn--sm" data-set="${highest}">${t('Call')}</button>` : ''}
         <button class="btn btn--sm" data-set="${minTo}">${t('Min')}</button>
         <button class="btn btn--sm" data-set="${potTo}">${t('Pot')}</button>
         <button class="btn btn--sm" data-set="${maxTo}">${t('All-in')}</button>
@@ -247,10 +252,11 @@ function mount(root, ctx) {
       }
 
       const legal = total() >= minTo;
-      confirmBtn.disabled = !legal;
+      confirmBtn.disabled = !legal && !isCall();
+      confirmBtn.textContent = isCall() ? t('Call {n}', { n: formatMoney(addedAmount) }) : t(isBet ? 'Confirm bet' : 'Confirm raise');
       undoChipBtn.disabled = undoStack.length === 0;
       clearBtn.disabled = addedAmount === 0;
-      hintEl.textContent = legal ? '' : t(isBet ? 'Minimum bet is {n}' : 'Minimum raise is {n}', { n: formatMoney(minTo) });
+      hintEl.textContent = legal ? '' : isCall() ? t('Add chips to raise') : t(isBet ? 'Minimum bet is {n}' : 'Minimum raise is {n}', { n: formatMoney(minTo) });
     }
 
     function snapshot() {
@@ -315,8 +321,13 @@ function mount(root, ctx) {
     panel.querySelector('[data-cancel]').addEventListener('click', () => { panel.remove(); el.classList.remove('is-raising'); });
     panel.querySelector('[data-confirm]').addEventListener('click', () => {
       if (confirmBtn.disabled) return;
-      playRaiseChime();
       vibrate(20);
+      if (isCall()) {
+        playCheckChime();
+        takeTurn({ type: 'CALL', payload: { playerId: player.id } });
+        return;
+      }
+      playRaiseChime();
       takeTurn({ type: isBet ? 'BET' : 'RAISE', payload: { playerId: player.id, amount: total() } });
     });
 

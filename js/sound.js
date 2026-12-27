@@ -55,11 +55,51 @@ function playAwardChime() { play('award'); }
 function playBlindLevelUp() { play('blindup'); }
 function playChipTick() { play('chip'); }
 
-function vibrate(pattern) {
-  if (navigator.vibrate) {
-    try { navigator.vibrate(pattern); } catch { /* unsupported, ignore */ }
+// ---- haptics ----
+// Android phones vibrate. iPhones don't let websites do that; the nearest thing
+// is the tick of a system switch, which iOS 17.4 to 26.4 also gives when a
+// script flips one during a tap. Elsewhere nothing happens.
+const SHORTEST = 15; // anything less can't be felt on many phones
+let lastBuzz = 0;
+let flipSwitch = null;
+
+function tickSwitch() {
+  if (flipSwitch === null) {
+    const probe = document.createElement('input');
+    probe.type = 'checkbox';
+    flipSwitch = false;
+    if ('switch' in probe) {
+      const label = document.createElement('label');
+      label.setAttribute('aria-hidden', 'true');
+      label.style.display = 'none';
+      probe.setAttribute('switch', '');
+      label.appendChild(probe);
+      document.body.appendChild(label);
+      flipSwitch = label;
+    }
   }
+  if (flipSwitch) flipSwitch.click();
 }
+
+// `pattern`: milliseconds on, or [on, off, on, ...].
+function vibrate(pattern) {
+  lastBuzz = Date.now();
+  const list = [].concat(pattern);
+  if (navigator.vibrate) {
+    try { navigator.vibrate(list.map((ms, i) => (i % 2 ? ms : Math.max(SHORTEST, ms)))); } catch { /* unsupported, ignore */ }
+    return;
+  }
+  let at = 0;
+  list.forEach((ms, i) => {
+    if (i % 2 === 0) { if (at) setTimeout(tickSwitch, at); else tickSwitch(); }
+    at += Math.max(ms, 40);
+  });
+}
+
+// Every button answers with a light tick, unless it already did more.
+document.addEventListener('click', (e) => {
+  if (e.target.closest?.('button, summary') && Date.now() - lastBuzz > 60) vibrate(SHORTEST);
+});
 
 PN.unlockAudio = unlockAudio;
 PN.playHandoffChime = playHandoffChime;

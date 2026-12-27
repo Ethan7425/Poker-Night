@@ -180,14 +180,21 @@ function mount(root, ctx) {
     topbar.innerHTML = `
       <button class="icon-btn" data-back-btn aria-label="${t('Back to turn')}" ${ctx.online || (street && !bettingClosed) ? '' : 'disabled'}>${icon('back')}</button>
       <div class="topbar__title">${t('Hand {n}', { n: state.table.handNumber })}${street ? ` · ${t(PN.STREET_LABELS[street])}` : ''}</div>
-      <div class="topbar__group">
-        <button class="icon-btn" data-status-btn aria-label="${t('Who did what')}">${icon('list')}</button>
-        <button class="icon-btn" data-hands aria-label="${t('Poker hands')}">${icon('cards')}</button>
-        <button class="icon-btn" data-undo-btn aria-label="${t('Undo last action')}" ${ctx.store.canUndo() ? '' : 'disabled'}>${icon('undo')}</button>
+      <div class="topbar__group" data-tools>
+        <button class="icon-btn" data-undo-btn aria-label="${t('Undo last action')}" ${ctx.store.canUndo() ? '' : 'hidden'}>${icon('undo')}</button>
+        <button class="icon-btn" data-menu aria-label="${t('Menu')}">${icon('menu')}</button>
       </div>
     `;
-    topbar.querySelector('[data-status-btn]').addEventListener('click', () => PN.openStatusSheet(state));
-    topbar.querySelector('[data-hands]').addEventListener('click', () => { ctx.clearOverviewIdleTimer(); PN.openHandsPage(); });
+    if (ctx.online) topbar.querySelector('[data-tools]').insertBefore(PN.chatButton(), topbar.querySelector('[data-menu]'));
+    topbar.querySelector('[data-menu]').addEventListener('click', () => {
+      ctx.clearOverviewIdleTimer();
+      PN.openMenu([
+        { id: 'list', icon: 'list', label: t('Who did what'), run: () => PN.openStatusSheet(state) },
+        { id: 'hands', icon: 'cards', label: t('Poker hands'), run: () => PN.openHandsPage() },
+        { id: 'history', icon: 'clock', label: t('Hand history'), run: () => ctx.navigate('history') },
+        ...(ctx.online ? [] : [{ id: 'home', icon: 'exit', label: t('Back to the start'), run: () => ctx.navigate('home') }]),
+      ]);
+    });
     topbar.querySelector('[data-back-btn]').addEventListener('click', () => ctx.navigate('turn'));
     topbar.querySelector('[data-undo-btn]').addEventListener('click', () => ctx.dispatch({ type: 'UNDO' }));
     el.appendChild(topbar);
@@ -200,36 +207,38 @@ function mount(root, ctx) {
     const pots = computeSidePots(state.players);
     const potTotal = pots.reduce((s, p) => s + p.amount, 0);
 
+    // Down both sides of the felt, clockwise from the bottom left, so ten
+    // players fit on a small phone without touching.
+    const tile = (p, idx) => {
+      const { tone, label: full } = playerStatus(state, idx);
+      const label = (street && state.players.length > 6 && PN.shortStatus(state, idx)) || full;
+      const away = ctx.online && !p.kicked && !PN.net.isOnline(p.id) && !PN.net.getRoom().seats[p.id]?.guest;
+      return `<div class="tile tile--${tone} ${away ? 'is-away' : ''}">
+        <span class="tile__face">${state.cards?.shown[p.id] ? state.cards.shown[p.id].map((c) => PN.cardHtml(c)).join('') : `${avatarHtml(p, { mood: moodFor(p), live: tone === 'now' })}<span class="tile__badges">${seatBadges(state, idx)}</span>`}</span>
+        <span class="tile__text"><span class="tile__name">${escapeHtml(p.name)}</span><span class="tile__stack">${formatMoney(p.stack)}</span>
+        <span class="tile__status">${away ? `<span class="status status--away">${t('Offline')}</span>` : street || p.kicked || p.skipNext || p.status === 'out' ? `<span class="status status--${tone}">${label}</span>` : ''}</span></span>
+      </div>`;
+    };
+    const tiles = state.players.map(tile);
+    const half = Math.ceil(tiles.length / 2);
     const table = document.createElement('div');
-    table.className = `table ${state.players.length > 7 ? 'table--full' : ''}`;
+    table.className = `table ${state.players.length > 6 ? 'table--full' : ''}`;
     table.innerHTML = `
-      <div class="table__felt"></div>
-      <div class="table__center">
+      <div class="table__side">${tiles.slice(0, half).reverse().join('')}</div>
+      <div class="table__felt">
         <div class="table__note">${tableNote(state)}</div>
         ${street ? `<div class="table__pot">${formatMoney(potTotal)}</div>` : ''}
         ${pots.length > 1 ? `<div class="table__side-pots">${pots.map((p, i) => `<span>${i === 0 ? t('Main') : t('Side {n}', { n: i })} ${formatMoney(p.amount)}</span>`).join('')}</div>` : ''}
       </div>
+      <div class="table__side">${tiles.slice(half).join('')}</div>
     `;
-    const n = state.players.length;
-    state.players.forEach((p, idx) => {
-      // Seats run clockwise from the bottom, in playing order.
-      const angle = Math.PI / 2 + (idx / n) * Math.PI * 2;
-      const { tone, label } = playerStatus(state, idx);
-      const seat = document.createElement('div');
-      seat.className = `seat seat--${tone}`;
-      seat.style.setProperty('--x', Math.cos(angle).toFixed(3));
-      seat.style.setProperty('--y', Math.sin(angle).toFixed(3));
-      seat.innerHTML = `
-        <div class="seat__name">${escapeHtml(p.name)}</div>
-        <div class="seat__face">${avatarHtml(p, { mood: moodFor(p), live: tone === 'now' })}<div class="seat__badges">${seatBadges(state, idx)}</div></div>
-        <div class="seat__stack">${formatMoney(p.stack)}</div>
-        ${street ? `<span class="status status--${tone}">${label}</span>` : ''}
-      `;
-      table.appendChild(seat);
-    });
     const main = document.createElement('div');
     main.className = 'overview__main';
-    main.appendChild(table);
+    const left = document.createElement('div');
+    left.className = 'overview__table';
+    if (state.settings.appCards) left.appendChild(cardStrip(state));
+    left.appendChild(table);
+    main.appendChild(left);
     el.appendChild(main);
 
     const toolbar = document.createElement('div');
@@ -251,7 +260,7 @@ function mount(root, ctx) {
     }
 
     if (!street) {
-      const canDeal = state.players.filter((p) => p.status !== 'out').length >= 2;
+      const canDeal = PN.nextHandPlayers(state).length >= 2;
       const startBtn = document.createElement('button');
       startBtn.className = 'btn btn--primary overview__toolbar-full';
       startBtn.textContent = canDeal ? t('Deal next hand') : t('Not enough players');
@@ -294,11 +303,11 @@ function mount(root, ctx) {
 
     toolbar.appendChild(historyButton());
 
-    if (ctx.online && PN.net.canPassHost()) {
+    if (ctx.online) {
       const passBtn = document.createElement('button');
       passBtn.className = 'btn btn--ghost';
-      passBtn.textContent = t('Change host');
-      passBtn.addEventListener('click', () => openHostSheet(state));
+      passBtn.textContent = t('Players');
+      passBtn.addEventListener('click', () => PN.openPlayers(ctx));
       toolbar.appendChild(passBtn);
     }
 
@@ -314,6 +323,24 @@ function mount(root, ctx) {
     toolbar.appendChild(endBtn);
   }
 
+  // The board, and your own two cards. Real cards lie on the real table: the app
+  // never sees those.
+  function cardStrip(state) {
+    const strip = document.createElement('div');
+    strip.className = 'overview__cards';
+    const board = state.cards?.board || [];
+    strip.innerHTML = `<div class="board">${Array.from({ length: 5 }, (_, i) => (board[i] ? PN.cardHtml(board[i]) : '<span class="card card--slot"></span>')).join('')}</div><div data-mine></div>`;
+    const host = strip.querySelector('[data-mine]');
+    const draw = () => {
+      if (!state.cards?.hands[PN.net.me]) return;
+      PN.setHtml(host, PN.holeHtml(state, PN.dealer.myCards(state, PN.net.me, draw)));
+    };
+    host.addEventListener('click', () => { PN.peek.toggle(state); vibrate(15); });
+    cleanups.push(PN.peek.watch(draw));
+    draw();
+    return strip;
+  }
+
   function historyButton(className = '') {
     const btn = document.createElement('button');
     btn.className = `btn btn--ghost ${className}`;
@@ -327,19 +354,6 @@ function mount(root, ctx) {
     ctx.navigate(PN.nextScreen(ctx.store.getState()));
   }
 
-  function openHostSheet(state) {
-    const sheet = openSheet({ title: t('Who runs the table?'), subtitle: t('They will deal, award pots and add rebuys.') });
-    const others = state.players.filter((p) => p.id !== PN.net.me && PN.net.isOnline(p.id));
-    sheet.body.innerHTML = others.length ? '<div class="pot-block__winners"></div>' : `<p class="live__line">${t('Nobody else is online.')}</p>`;
-    others.forEach((p) => {
-      const card = document.createElement('button');
-      card.className = 'winner-card';
-      card.innerHTML = `${avatarHtml(p)}<span>${escapeHtml(p.name)}</span>`;
-      card.addEventListener('click', () => { PN.net.passHost(p.id); sheet.close(); });
-      sheet.body.firstElementChild.appendChild(card);
-    });
-  }
-
   function openRebuySheet(state) {
     ctx.clearOverviewIdleTimer();
     const sheet = openSheet({ title: t('Rebuy'), onClose: () => ctx.scheduleOverviewAutoRevert() });
@@ -347,7 +361,7 @@ function mount(root, ctx) {
     overlay.innerHTML = `
       <div class="field">
         <label for="rebuy-player">${t('Player')}</label>
-        <select id="rebuy-player" data-player>${state.players.filter((p) => p.status !== 'folded').map((p) => `<option value="${p.id}">${escapeHtml(p.name)}${p.status === 'out' ? ` (${t('out')})` : ''}</option>`).join('')}</select>
+        <select id="rebuy-player" data-player>${state.players.filter((p) => p.status !== 'folded' && !p.kicked).map((p) => `<option value="${p.id}">${escapeHtml(p.name)}${p.status === 'out' ? ` (${t('out')})` : ''}</option>`).join('')}</select>
       </div>
       <div class="field">
         <label for="rebuy-amount">${t('Chips')}</label>

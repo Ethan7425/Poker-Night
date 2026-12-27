@@ -10,6 +10,7 @@ const H = 0.27; // chip height, radius is 1
 const LINE_Z = 0.35; // chips released past this line are bet
 const CAPS = { stack: 16, bet: 14, pot: 9 };
 const FAR = -15;
+const MAX_DRAWN = 90; // chips of one value on the table at once, leaving ones included
 
 function makeCanvas(w, h, draw) {
   const c = document.createElement('canvas');
@@ -57,9 +58,12 @@ function edgeTexture(color, ink) {
 }
 
 // Throws when WebGL is unavailable; callers fall back to plain buttons.
-function createChipScene(host, { denominations, onChip, onBet, canPlay = () => false }) {
+// `top` is an element lying over the upper edge of the scene: the camera keeps
+// every chip below it.
+function createChipScene(host, { denominations, onChip, onBet, canPlay = () => false, top = null }) {
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  let sharpness = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(sharpness);
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -113,18 +117,37 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
     }];
   }));
 
+  // All chips of one value are drawn together, which phones handle far better
+  // than hundreds of separate objects.
+  const meshes = sorted.flatMap(({ value }) => ['side', 'face'].map((part) => {
+    const mesh = new THREE.InstancedMesh(part === 'side' ? side : face, materials.get(value)[part], MAX_DRAWN);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.castShadow = part === 'side';
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.userData = { value, chips: [] };
+    board.add(mesh);
+    return mesh;
+  }));
+
   function makeChip(value) {
-    const g = new THREE.Group();
-    const m = materials.get(value);
-    const a = new THREE.Mesh(side, m.side);
-    const b = new THREE.Mesh(face, m.face);
-    a.castShadow = true; a.receiveShadow = true; b.receiveShadow = true;
-    g.add(a, b);
+    const g = new THREE.Object3D(); // only holds position and rotation
     g.rotation.y = (Math.random() - 0.5) * 0.9;
-    board.add(g);
-    const chip = { value, g, zone: null, anim: null, free: false, body: null, jx: (Math.random() - 0.5) * 0.09, jz: (Math.random() - 0.5) * 0.09 };
-    a.userData.chip = chip; b.userData.chip = chip;
-    return chip;
+    return { value, g, zone: null, anim: null, free: false, body: null, jx: (Math.random() - 0.5) * 0.09, jz: (Math.random() - 0.5) * 0.09 };
+  }
+
+  function draw() {
+    const byValue = new Map(sorted.map((d) => [d.value, []]));
+    chips.forEach((chip) => { chip.g.updateMatrix(); byValue.get(chip.value).push(chip); });
+    meshes.forEach((mesh) => {
+      const list = byValue.get(mesh.userData.value).slice(-MAX_DRAWN);
+      list.forEach((chip, i) => mesh.setMatrixAt(i, chip.g.matrix));
+      mesh.count = list.length;
+      mesh.userData.chips = list;
+      mesh.instanceMatrix.needsUpdate = true;
+    });
+    renderer.render(scene, camera);
   }
 
   // ---- where chips sit ----
@@ -153,6 +176,7 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
   let frame = 0;
   const calm = PN.calm();
 
+  let lastTick = 0;
   function wake() {
     if (!frame) frame = requestAnimationFrame(tick);
   }
@@ -164,12 +188,26 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
     wake();
   }
 
-  let lastTick = 0;
+  // A phone that can't keep up gets a softer picture, then no shadows.
+  let slow = 0;
+  function watchSpeed(ms) {
+    slow = ms > 40 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow < 15) return;
+    slow = 0;
+    if (sharpness > 1) {
+      sharpness = Math.max(1, sharpness - 0.5);
+      renderer.setPixelRatio(sharpness);
+    } else lamp.castShadow = false;
+  }
+
   function tick(now) {
     frame = 0;
-    const dt = Math.min(0.032, (now - lastTick) / 1000 || 0.016);
+    const passed = lastTick ? now - lastTick : 16;
+    if (lastTick) watchSpeed(passed);
     lastTick = now;
-    let busy = fly(dt);
+    let busy = false;
+    // Small steps, so a slow phone doesn't show slow motion.
+    for (let left = Math.min(0.12, passed / 1000); left > 0; left -= 0.017) busy = fly(Math.min(left, 0.017)) || busy;
     chips.forEach((chip) => {
       const a = chip.anim;
       if (!a) return;
@@ -186,12 +224,13 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
       chip.g.rotation.z = a.rz * (1 - e);
       if (t >= 1) { chip.g.rotation.x = 0; chip.anim = null; if (a.then) a.then(); }
     });
-    renderer.render(scene, camera);
+    if (!busy) busy = dropLoose();
+    draw();
     if (busy) wake();
+    else lastTick = 0;
   }
 
   function discard(chip) {
-    board.remove(chip.g);
     chips.delete(chip);
   }
 
@@ -202,19 +241,25 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
     return piles[zone].get(value);
   };
   let firstLayout = true;
+  let shown = null; // the last zones asked for
+  let potFits = true;
 
   // zones: { stack, bet, pot }, each { [value]: count }. `from` is where
   // chips of others come from, and go to: a seat's direction, or nothing.
   function layout(zones, { from = null } = {}) {
+    shown = zones;
     const away = from ? { x: from.x * 7, z: -6 - from.y * 8 } : { x: 0, z: FAR };
     const spare = [];
     const missing = [];
     Object.keys(piles).forEach((zone) => sorted.forEach(({ value }) => {
       const pile = pileOf(zone, value);
-      const want = Math.min(CAPS[zone], zones[zone][value] || 0);
+      const want = zone === 'pot' && !potFits ? 0 : Math.min(CAPS[zone], zones[zone][value] || 0);
       while (pile.length > want) spare.push(pile.pop());
       if (pile.length < want) missing.push({ zone, value, n: want - pile.length });
     }));
+
+    // A chip under your finger that now belongs elsewhere is let go.
+    if (grab?.chip && spare.includes(grab.chip)) { grab.chip = null; grab.zone = 'gone'; }
 
     let step = 0;
     missing.forEach(({ zone, value, n }) => {
@@ -229,6 +274,7 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
         }
         chip.zone = zone;
         chip.free = false;
+        chip.body = null;
         chip.moving = { delay: step * (firstLayout ? 14 : 28), arc: firstLayout ? 0 : 2.2 };
         step += 1;
         pileOf(zone, value).push(chip);
@@ -237,24 +283,32 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
     // Nobody here holds these any more: they slide off to another player.
     spare.forEach((chip, i) => {
       chip.zone = null;
+      chip.free = false;
       moveTo(chip, away.x + (Math.random() - 0.5) * (from ? 1.5 : 12), 0.5, away.z, { delay: i * 18, dur: 600, arc: 1, then: () => discard(chip) });
     });
 
-    Object.keys(piles).forEach((zone) => {
-      const used = sorted.filter(({ value }) => pileOf(zone, value).length).map((d) => d.value).reverse();
-      sorted.forEach(({ value }) => {
-        const spot = zone === 'stack' ? stackSpot(value) : pileSpot(zone, used.indexOf(value), used.length);
-        pileOf(zone, value).forEach((chip, k) => {
-          if (chip.free) return;
-          const x = spot.x + chip.jx; const y = k * H; const z = spot.z + chip.jz;
-          const end = chip.anim || chip.g.position;
-          if (Math.abs(end.x - x) + Math.abs(end.y - y) + Math.abs(end.z - z) > 0.001) moveTo(chip, x, y, z, chip.moving);
-          chip.moving = undefined;
-        });
-      });
-    });
+    Object.keys(piles).forEach((zone) => arrange(zone));
     firstLayout = false;
     wake();
+  }
+
+  // Sends every chip of a zone to its place in its pile. Chips you are playing
+  // with don't count, so nothing is left hanging above a gap.
+  function arrange(zone, how) {
+    const used = sorted.filter(({ value }) => pileOf(zone, value).length).map((d) => d.value).reverse();
+    let i = 0;
+    sorted.forEach(({ value }) => {
+      const spot = zone === 'stack' ? stackSpot(value) : pileSpot(zone, used.indexOf(value), used.length);
+      pileOf(zone, value).filter((chip) => !chip.free && chip !== grab?.chip).forEach((chip, k) => {
+        const x = spot.x + chip.jx; const y = k * H; const z = spot.z + chip.jz;
+        const end = chip.anim || chip.g.position;
+        const opts = chip.moving || how?.(i) || { dur: 260 };
+        chip.moving = undefined;
+        if (Math.abs(end.x - x) + Math.abs(end.y - y) + Math.abs(end.z - z) <= 0.001 && !chip.body) return;
+        moveTo(chip, x, y, z, opts);
+        i += 1;
+      });
+    });
   }
 
   // ---- touch: tap a stack, or drag a chip over the line ----
@@ -272,8 +326,7 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
   canvas.addEventListener('pointerdown', (e) => {
     if (grab) return;
     aim(e);
-    const hit = ray.intersectObjects(board.children, true).find((h) => h.object.userData.chip?.zone);
-    const target = hit?.object.userData.chip;
+    const target = ray.intersectObjects(meshes, false).map((h) => h.object.userData.chips[h.instanceId]).find((c) => c?.zone);
     const pile = target?.zone === 'stack' ? pileOf('stack', target.value) : null;
     grab = {
       id: e.pointerId, x: e.clientX, y: e.clientY, yaw: board.rotation.y, moved: false,
@@ -306,7 +359,7 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
     if (!grab || e.pointerId !== grab.id) return;
     const { chip, moved, zone, playing, trail } = grab;
     grab = null;
-    if (e.type === 'pointercancel') { settle(chip); return; }
+    if (e.type !== 'pointerup' || (playing && !canPlay())) { settle(chip); return; }
     if (chip && playing) {
       if (moved) toss(chip, trail);
       else flip(chip);
@@ -317,14 +370,17 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
   }
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('lostpointercapture', release);
 
   // Puts a chip back on its stack, with a little hop when it was tapped.
   function settle(chip, hop = false) {
     if (!chip || chip.zone !== 'stack') return;
     chip.free = false;
-    const spot = stackSpot(chip.value);
-    const k = pileOf('stack', chip.value).indexOf(chip);
-    moveTo(chip, spot.x + chip.jx, k * H, spot.z + chip.jz, { arc: hop ? 0.8 : 0.3, dur: 280 });
+    chip.body = null;
+    chip.anim = null;
+    chip.moving = { arc: hop ? 0.8 : 0.3, dur: 280 };
+    if (hop) chip.g.position.y += 0.01; // already in place, but it should still hop
+    arrange('stack');
   }
 
   // ---- playing with your chips. Only looks: amounts never change. ----
@@ -332,16 +388,41 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
   const YARD = { x: 0, near: 5.3, far: 0.9 }; // your side of the betting line
   const mine = () => [...piles.stack.values()].flat();
 
+  // Where a chip is, or will be once it lands.
+  const restOf = (chip) => chip.anim || chip.g.position;
+  const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) < 1.5;
+
   // The height a chip comes to rest at: on the felt, or on chips below it.
   function groundAt(chip) {
     let y = 0;
     const p = chip.g.position;
     mine().forEach((o) => {
-      if (o === chip || o.body || (o.anim && !o.free)) return;
-      const q = o.g.position;
-      if (Math.hypot(q.x - p.x, q.z - p.z) < 1.5 && q.y <= p.y + H * 0.5) y = Math.max(y, q.y + H);
+      if (o === chip || o.body || o === grab?.chip) return;
+      const q = restOf(o);
+      if (near(p, q) && q.y <= p.y + H * 0.5) y = Math.max(y, q.y + H);
     });
     return y;
+  }
+
+  // Once everything has stopped: any chip left in the air, because what held it
+  // moved away, drops. Returns whether something did.
+  function dropLoose() {
+    const loose = mine().filter((c) => c.free && c !== grab?.chip).sort((a, b) => a.g.position.y - b.g.position.y);
+    if (!loose.length) return false;
+    const solid = mine().filter((c) => !c.free && c !== grab?.chip).map((c) => c.g.position);
+    const done = [];
+    let any = false;
+    loose.forEach((chip) => {
+      const p = chip.g.position;
+      let y = 0;
+      solid.forEach((q) => { if (near(p, q) && q.y <= p.y + H * 0.5) y = Math.max(y, q.y + H); });
+      done.forEach((q) => { if (near(p, q)) y = Math.max(y, q.y + H); });
+      done.push({ x: p.x, y, z: p.z });
+      if (Math.abs(p.y - y) < 0.01) return;
+      any = true;
+      moveTo(chip, p.x, y, p.z, { dur: 160 + Math.min(200, Math.abs(p.y - y) * 60) });
+    });
+    return any;
   }
 
   // Moves everything that is flying around. Returns whether anything is.
@@ -373,6 +454,7 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
   }
 
   function launch(chip, vx, vy, vz, spin = 14) {
+    if (chip.zone !== 'stack') return;
     chip.free = true;
     chip.anim = null;
     const s = () => (Math.random() - 0.5) * spin;
@@ -381,35 +463,41 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
   }
 
   function toss(chip, trail) {
+    PN.vibrate(20);
     const a = trail[0]; const b = trail[trail.length - 1];
     const dt = a && b ? (b.at - a.at) / 1000 : 0;
     const v = (d) => (dt > 0 ? Math.max(-16, Math.min(16, d / dt)) : 0);
     launch(chip, a ? v(b.x - a.x) : 0, 1, a ? v(b.z - a.z) : 0, 8);
+    arrange('stack');
   }
 
-  // Coin flip on the spot.
+  // Coin flip on the spot. It always comes down to where it can lie, however
+  // high it was when tapped.
   function flip(chip) {
-    const p = chip.g.position.clone();
+    if (chip.zone !== 'stack') return;
     PN.playChipTick();
-    moveTo(chip, p.x, p.y, p.z, { arc: 3.2, dur: 620, spin: Math.PI * 4 });
+    PN.vibrate(15);
+    const p = chip.g.position;
+    const how = { arc: Math.max(0.6, 3.2 - p.y * 0.5), dur: 620, spin: Math.PI * 4 };
+    chip.body = null;
+    if (chip.free) moveTo(chip, p.x, groundAt(chip), p.z, how);
+    else {
+      const spot = stackSpot(chip.value);
+      const k = pileOf('stack', chip.value).filter((c) => !c.free).indexOf(chip);
+      moveTo(chip, spot.x + chip.jx, k * H, spot.z + chip.jz, how);
+    }
   }
 
   function tidy() {
-    let i = 0;
-    mine().forEach((chip) => {
-      if (!chip.free) return;
-      const spot = stackSpot(chip.value);
-      const k = pileOf('stack', chip.value).indexOf(chip);
-      chip.free = false;
-      moveTo(chip, spot.x + chip.jx, k * H, spot.z + chip.jz, { delay: i * 9, arc: 1.6, dur: 420 });
-      i += 1;
-    });
-    return i > 0;
+    const loose = mine().filter((chip) => chip.free);
+    loose.forEach((chip) => { chip.free = false; chip.moving = undefined; });
+    if (loose.length) arrange('stack', (i) => ({ delay: i * 9, arc: 1.6, dur: 420 }));
+    return loose.length > 0;
   }
 
   // Splits everything in two piles and riffles them into one another.
   function riffle() {
-    const all = mine().slice(0, 28);
+    const all = mine().slice(0, 22);
     const half = Math.ceil(all.length / 2);
     const now = 380;
     all.forEach((chip, i) => {
@@ -425,15 +513,22 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
         },
       });
     });
+    arrange('stack');
   }
 
-  // A staircase of chips winding upwards.
+  // Twisted towers, every chip a little further round than the one below.
   function spiral() {
-    mine().slice(0, 60).forEach((chip, k) => {
+    const all = mine().slice(0, 48);
+    const towers = Math.ceil(all.length / 12);
+    all.forEach((chip, i) => {
       chip.free = true;
-      const a = k * 0.62;
-      moveTo(chip, Math.cos(a) * 2.6, k * H * 0.34 + (k % 2) * 0.02, 3.2 + Math.sin(a) * 1.8, { delay: k * 26, arc: 2.4, dur: 460 });
+      const n = Math.floor(i / 12); const k = i % 12;
+      const inRow = Math.min(2, towers - (n < 2 ? 0 : 2));
+      const x = ((n % 2) - (inRow - 1) / 2) * 3.6; const z = n < 2 ? 4.2 : 1.6;
+      const a = k * 0.6 + n;
+      moveTo(chip, x + Math.cos(a) * 0.55, k * H, z + Math.sin(a) * 0.55, { delay: i * 22, arc: 2.4, dur: 460 });
     });
+    arrange('stack');
   }
 
   function blowUp() {
@@ -450,10 +545,14 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
     ({ shuffle: riffle, spiral, burst: blowUp, tidy })[name]();
   }
 
-  // ---- camera: fit your stacks to the width, keep the pot in view ----
+  // ---- camera: your stacks fill the width, everything stays below `top` ----
+  let size = '';
   function fit() {
     const w = host.clientWidth; const h = host.clientHeight;
-    if (!w || !h) return;
+    const inset = top ? Math.min(h * 0.6, top.offsetTop + top.offsetHeight + 6) : 0;
+    const key = `${w}/${h}/${Math.round(inset)}`;
+    if (!w || !h || key === size) return;
+    size = key;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -461,6 +560,11 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
     YARD.x = halfW - 0.4;
     const tilt = 0.9;
     const at = (x, y, z) => new THREE.Vector3(x, y, z).project(camera);
+    // Little room: the pot stays a number, so your own chips can be bigger.
+    const potBefore = potFits;
+    potFits = h - inset > 190;
+    const highest = 1 - (2 * inset) / h;
+    const fits = () => at(halfW, 0, 5.2).x <= 0.97 && (potFits ? at(0, 2, -6.9) : at(0, 1.2, -4.6)).y <= highest;
     for (let dist = 13; dist < 70; dist += 0.5) {
       let target = -2;
       for (let i = 0; i < 12; i += 1) {
@@ -469,27 +573,34 @@ function createChipScene(host, { denominations, onChip, onBet, canPlay = () => f
         camera.updateMatrixWorld();
         target -= (at(0, 0, 5.9).y + 0.96) * dist * 0.35;
       }
-      if (at(halfW, 0, 5.2).x <= 0.97 && at(0, 1.4, -6.9).y <= (h < 420 ? 0.42 : 0.3)) break;
+      if (fits()) break;
     }
-    // The pot's caption sits right above its chips.
-    host.style.setProperty('--pot-y', `${((1 - at(0, 1.4, -6.9).y) / 2) * h}px`);
-    wake();
+    if (shown && potFits !== potBefore) layout(shown);
+    draw(); // resizing clears the picture: never leave it empty for a frame
   }
   const watcher = new ResizeObserver(fit);
   watcher.observe(host);
+  if (top) watcher.observe(top);
   fit();
+  // Phones may drop the 3D picture while the app is in the background.
+  canvas.addEventListener('webglcontextrestored', wake);
 
   function destroy() {
     watcher.disconnect();
     cancelAnimationFrame(frame);
     frame = -1;
+    meshes.forEach((m) => m.dispose());
+    side.dispose(); face.dispose();
     materials.forEach((m) => Object.values(m).forEach((x) => { x.map.dispose(); x.dispose(); }));
     renderer.dispose();
     renderer.forceContextLoss();
     canvas.remove();
   }
 
-  return { layout, play, tidy, destroy };
+  // For tests: where every chip is.
+  const inspect = () => [...chips].map((c) => ({ value: c.value, zone: c.zone, free: c.free, moving: Boolean(c.anim || c.body), x: c.g.position.x, y: c.g.position.y, z: c.g.position.z }));
+
+  return { layout, play, tidy, destroy, inspect };
 }
 
 PN.createChipScene = createChipScene;

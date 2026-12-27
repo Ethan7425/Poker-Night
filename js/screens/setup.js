@@ -29,7 +29,8 @@ function makeDefaultWizard(profile) {
     startingStack: 500, // online: the same for everyone
     buyInAmount: 20,
     mode: 'cash',
-    appCards: false, // online only
+    play: null, // 'app' | 'real' | 'solo', see renderModeStep
+    appCards: false,
     cash: { smallBlind: 1, bigBlind: 2 },
     tournament: {
       levelDurationMinutes: 15,
@@ -44,11 +45,22 @@ function makeDefaultWizard(profile) {
 }
 
 function mount(root, ctx) {
-  // Online, players set themselves up on their own phone.
-  const { online } = ctx.params;
-  const STEPS = online ? ['Cards', 'Chips', 'Rules'] : ['Players', 'Chips', 'Rules'];
-  const RENDER = { Cards: renderCardsStep, Players: renderPlayersStep, Chips: renderChipsStep, Rules: renderRulesStep };
-  const wizard = makeDefaultWizard(ctx.persistence.loadProfile());
+  const profile = ctx.persistence.loadProfile();
+  const wizard = makeDefaultWizard(profile);
+  let online = false;
+  let STEPS = ['Game'];
+  let chipsOpen = false;
+  const RENDER = { Game: renderModeStep, Players: renderPlayersStep, Rules: renderRulesStep };
+
+  // First which kind of game; everything after depends on it. Online, players
+  // set themselves up on their own phone.
+  function choose(play) {
+    wizard.play = play;
+    wizard.appCards = play === 'app';
+    online = play !== 'solo';
+    chipsOpen = play !== 'app'; // real chips have to match
+    STEPS = online ? ['Game', 'Rules'] : ['Game', 'Players', 'Rules'];
+  }
 
   const el = document.createElement('div');
   el.className = 'setup';
@@ -67,25 +79,35 @@ function mount(root, ctx) {
   const stepsEl = el.querySelector('[data-steps]');
 
   function renderStep() {
-    stepsEl.innerHTML = STEPS.map((s, i) => `<li class="${i < wizard.step ? 'done' : ''}" ${i === wizard.step ? 'aria-current="step"' : ''}>${t(s)}</li>`).join('');
+    stepsEl.innerHTML = STEPS.length < 2 ? '' : STEPS.map((s, i) => `<li class="${i < wizard.step ? 'done' : ''}" ${i === wizard.step ? 'aria-current="step"' : ''}>${t(s)}</li>`).join('');
     body.scrollTop = 0;
     RENDER[STEPS[wizard.step]]();
     renderFooter();
   }
 
-  // ---------------- Online step 1: who deals ----------------
-  function renderCardsStep() {
-    const canDeal = PN.dealer.isSupported();
-    const option = (value, title, text, art) => `
-      <button type="button" class="choice" data-app-cards="${value}" aria-pressed="${wizard.appCards === value}" ${value && !canDeal ? 'disabled' : ''}>
-        <span class="choice__art">${art}</span><span><b>${title}</b><small>${text}</small></span></button>`;
+  // ---------------- Step 1: what kind of game ----------------
+  function renderModeStep() {
+    const reachable = PN.net.isAvailable();
+    const canDeal = reachable && PN.dealer.isSupported();
+    const option = (play, title, text, art, why = '') => `
+      <button type="button" class="choice" data-play="${play}" ${why ? 'disabled' : ''}>
+        <span class="choice__art">${art}</span><span><b>${title}</b><small>${why || text}</small></span></button>`;
+    const offline = reachable ? '' : t('Not connected yet. Add the Firebase address in js/config.js (steps in FIREBASE.md).');
     body.innerHTML = `
-      <h1 class="setup__title">${t('How are the cards dealt?')}</h1>
+      <h1 class="setup__title">${t('How do you want to play?')}</h1>
       <div class="choices">
-        ${option(false, t('Real cards'), t('We’re around a table with a real deck. The app handles the chips.'), PN.cardHtml(null) + PN.cardHtml(null))}
-        ${option(true, t('Cards in the app'), t('Play from anywhere. Cards are dealt on each phone and the winner is found for you.'), PN.cardHtml('As') + PN.cardHtml('Ah'))}
+        ${option('app', t('Cards in the app'), t('Everyone on their phone, near or far. The app deals and finds the winner.'), PN.cardHtml('As') + PN.cardHtml('Ah'), offline || (canDeal ? '' : t('Needs the https address of the site.')))}
+        ${option('real', t('Real cards, one phone each'), t('Around a table with a real deck. The phones handle the chips and bets.'), PN.cardHtml(null) + PN.cardHtml(null), offline)}
+        ${option('solo', t('Real cards, a single phone'), t('One phone is passed around the table. Works without internet.'), icon('phone'))}
       </div>`;
-    body.querySelectorAll('.choice').forEach((b) => b.addEventListener('click', () => { wizard.appCards = b.dataset.appCards === 'true'; renderCardsStep(); }));
+    body.querySelectorAll('.choice').forEach((b) => b.addEventListener('click', () => {
+      const { play } = b.dataset;
+      if (play === 'solo' && ctx.store.getState().meta.phase === 'playing' && !window.confirm(t('This replaces the one-phone game in progress. Continue?'))) return;
+      if (play !== 'solo' && !profile) { ctx.navigate('profile', { next: 'setup', play }); return; }
+      choose(play);
+      wizard.step = 1;
+      renderStep();
+    }));
   }
 
   // ---------------- Step 1: Players ----------------
@@ -128,10 +150,9 @@ function mount(root, ctx) {
     });
   }
 
-  // ---------------- Step 2: Chips ----------------
-  function renderChipsStep() {
-    body.innerHTML = `
-      <h1 class="setup__title">${t('What’s in the chip box?')}</h1>
+  // ---------------- Chips, a part of the rules ----------------
+  function renderChips(host) {
+    host.innerHTML = `
       <p class="setup__hint">${wizard.appCards ? t('Pick the colors and values you like.') : t('Match the colors and values to your real chips.')}</p>
       <div class="field">
         <div data-denom-list></div>
@@ -142,7 +163,7 @@ function mount(root, ctx) {
         <div class="chip-preview-row" data-preview></div>
       </div>
     `;
-    const list = body.querySelector('[data-denom-list]');
+    const list = host.querySelector('[data-denom-list]');
     wizard.chipDenominations
       .sort((a, b) => a.value - b.value)
       .forEach((d, i) => {
@@ -153,27 +174,27 @@ function mount(root, ctx) {
           <input type="number" min="1" step="1" value="${d.value}" data-value style="flex:1" />
           <button class="remove-btn" aria-label="${t('Remove')}" data-remove ${wizard.chipDenominations.length <= 1 ? 'disabled' : ''}>${icon('close')}</button>
         `;
-        row.querySelector('[data-color]').addEventListener('change', (e) => { d.color = e.target.value; renderChipsStep(); });
+        row.querySelector('[data-color]').addEventListener('change', (e) => { d.color = e.target.value; renderChips(host); });
         row.querySelector('[data-value]').addEventListener('input', (e) => { d.value = Number(e.target.value) || 1; });
         row.querySelector('[data-remove]').addEventListener('click', () => {
           wizard.chipDenominations.splice(i, 1);
-          renderChipsStep();
+          renderChips(host);
         });
         list.appendChild(row);
       });
-    body.querySelector('[data-add-denom]')?.addEventListener('click', () => {
+    host.querySelector('[data-add-denom]')?.addEventListener('click', () => {
       const maxVal = Math.max(1, ...wizard.chipDenominations.map((d) => d.value));
       wizard.chipDenominations.push({ value: maxVal * 5, color: '#8892f4', label: 'Custom' });
-      renderChipsStep();
+      renderChips(host);
     });
 
     const avgStack = online ? wizard.startingStack
       : wizard.players.reduce((s, p) => s + (p.startingStack || 0), 0) / wizard.players.length;
-    const preview = body.querySelector('[data-preview]');
+    const preview = host.querySelector('[data-preview]');
     preview.appendChild(renderChipStack(avgStack, wizard.chipDenominations, { compact: false }));
   }
 
-  // ---------------- Step 3: Rules ----------------
+  // ---------------- Last step: rules ----------------
   function renderRulesStep() {
     body.innerHTML = `
       <h1 class="setup__title">${t('House rules')}</h1>
@@ -200,12 +221,17 @@ function mount(root, ctx) {
         </div>
       </div>
       <div data-tournament-fields></div>
+      <details class="setup__chips" ${chipsOpen ? 'open' : ''}><summary>${t('Chip colors and values')}</summary><div data-chips></div></details>
     `;
+    const chips = body.querySelector('.setup__chips');
+    chips.addEventListener('toggle', () => { chipsOpen = chips.open; });
+    renderChips(chips.querySelector('[data-chips]'));
 
     el.querySelectorAll('[data-mode-toggle] button').forEach((btn) => {
       btn.addEventListener('click', () => { wizard.mode = btn.dataset.mode; renderRulesStep(); });
     });
     body.querySelector('[data-stack]')?.addEventListener('input', (e) => { wizard.startingStack = Math.max(1, Math.round(Number(e.target.value)) || 1); });
+    body.querySelector('[data-stack]')?.addEventListener('change', () => renderChips(chips.querySelector('[data-chips]')));
     body.querySelector('[data-buyin]').addEventListener('input', (e) => { wizard.buyInAmount = Number(e.target.value) || 0; });
     body.querySelector('[data-sb]').addEventListener('input', (e) => {
       const v = Number(e.target.value) || 0;
@@ -284,6 +310,7 @@ function mount(root, ctx) {
   // ---------------- Footer / navigation ----------------
   function renderFooter() {
     footer.innerHTML = '';
+    footer.hidden = false;
     {
       const back = document.createElement('button');
       back.className = 'btn btn--lg';
@@ -295,12 +322,13 @@ function mount(root, ctx) {
       });
       footer.appendChild(back);
     }
+    if (wizard.step === 0) return; // choosing a game moves on by itself
     if (wizard.step < STEPS.length - 1) {
       const next = document.createElement('button');
       next.className = 'btn btn--primary btn--lg';
       next.textContent = t('Next');
       next.addEventListener('click', () => {
-        if (!online && wizard.step === 0) {
+        if (!online && wizard.step === 1) {
           wizard.players.forEach((p, i) => { if (!p.name.trim()) p.name = t('Player {n}', { n: i + 1 }); });
         }
         wizard.step += 1;
@@ -322,6 +350,7 @@ function mount(root, ctx) {
       ctx.openTable({ startingStack, mode, buyInAmount, cash, tournament, chipDenominations, appCards });
       return;
     }
+    ctx.dispatch({ type: 'RESET_GAME' });
     wizard.players.forEach((p) => {
       ctx.dispatch({
         type: 'ADD_PLAYER',
@@ -348,6 +377,8 @@ function mount(root, ctx) {
     ctx.navigate(PN.nextScreen(ctx.store.getState()));
   }
 
+  // Back from creating a player, straight on to the rules.
+  if (ctx.params.play && profile) { choose(ctx.params.play); wizard.step = 1; }
   renderStep();
 
   return () => { root.removeChild(el); };
