@@ -13,6 +13,7 @@
 //   game    { rev, prev, s }      s = JSON of the game state, minus history
 //   undo    { <rev>: { s, prev } } recent states, read only when undoing
 //   log     { <handNumber>: JSON } one entry per finished hand
+//   statsCard  id of the Discord message about this game
 //
 // Every action runs the normal reducer inside a transaction on `game`, and is
 // dropped if the table moved on since the phone last drew it, so two phones
@@ -31,6 +32,8 @@ const CHAT_KEEP = 60; // messages a phone loads
 const CHAT_MAX = 200; // letters per message
 const HOST_GRACE_MS = 30000; // how long a host may be away before anyone can take over
 const HOST_ONLY = ['START_HAND', 'AWARD_POT', 'END_BETTING_ROUND', 'REBUY', 'END_SESSION', 'DEAL_BOARD', 'SHOW_CARDS', 'VOID_HAND', 'KICK', 'SKIP_HAND', 'LET_BACK'];
+// About yourself, at any moment. The host may do it for anyone.
+const ANYTIME = ['SIT_OUT', 'COME_BACK'];
 // With cards in the app, going back past these would show or change cards.
 const NO_WAY_BACK = ['START_HAND', 'AWARD_POT', 'DEAL_BOARD', 'SHOW_CARDS', 'VOID_HAND'];
 
@@ -364,8 +367,7 @@ async function startGame() {
     s = PN.reducer(s, { type: 'ADD_PLAYER', payload: { ...seat, startingStack } });
   });
   s = PN.reducer(s, await withCards(s, { type: 'START_HAND', payload: {} }));
-  const res = await room.ref.child('game').transaction((cur) => (cur ? undefined : { rev: 1, prev: 0, s: pack(s) }));
-  if (res.committed && !seatList().some((seat) => seat.bot)) PN.reportLaunch(s); // tests don't count
+  await room.ref.child('game').transaction((cur) => (cur ? undefined : { rev: 1, prev: 0, s: pack(s) }));
 }
 
 // ---- playing ----
@@ -387,13 +389,18 @@ async function send(request) {
   if (!room?.game) return false;
   if (request.type === 'UNDO') return canUndo() && undo();
   if (HOST_ONLY.includes(request.type) && !isHost()) return false;
-  const { ref, game: { rev } } = room;
+  const anytime = ANYTIME.includes(request.type);
+  if (anytime && request.payload.playerId !== me && !isHost()) return false;
+  const { ref } = room;
+  let { rev } = room.game;
   const action = await withCards(state, request);
   const final = state?.settings.appCards && NO_WAY_BACK.includes(action.type);
   let before = null;
   let after = null;
   const res = await ref.child('game').transaction((cur) => {
     if (!cur) return cur;
+    // Going on a break works whatever the others did meanwhile.
+    if (anytime) rev = cur.rev;
     if (cur.rev !== rev) return undefined;
     const s = JSON.parse(cur.s);
     if (!isAllowed(s, action)) return undefined;
@@ -434,7 +441,16 @@ function canUndo() {
   return Boolean(state.table.street) && last?.payload?.playerId === me && !last.payload.byHost && last.type !== 'KICK';
 }
 
+// Which Discord message is this game's card (see stats.js), for whoever is host.
+async function statsCard(id = null) {
+  if (!room) return null;
+  const ref = room.ref.child('statsCard');
+  if (id) { ref.set(id); return id; }
+  return (await withTimeout(ref.once('value'))).val();
+}
+
 PN.net = {
+  statsCard,
   me,
   isAvailable,
   savedRoom: () => localStorage.getItem(ROOM_KEY),

@@ -25,6 +25,7 @@ function shortStatus(state, idx) {
   const { tone, label } = playerStatus(state, idx);
   const p = state.players[idx];
   const amount = formatMoney(p.currentBet);
+  if (tone === 'skip') return t(p.away ? 'Break' : 'Skipped');
   return { raise: `↑ ${amount}`, call: p.currentBet ? amount : t('Check'), allin: t('All-in'), fold: t('fold (short)'), now: '· · ·', out: label }[tone] || (p.status === 'sitting-out' ? t('Waits') : p.currentBet ? amount : '');
 }
 
@@ -34,8 +35,11 @@ function playerStatus(state, idx) {
   const { street, bettingClosed, currentPlayerIndex } = state.table;
   if (p.kicked && (p.status === 'out' || p.status === 'folded')) return { tone: 'out', label: t('Removed') };
   if (p.status === 'out') return { tone: 'out', label: t('Out') };
+  const dealtIn = street && p.status !== 'sitting-out' && p.status !== 'folded';
+  if (p.away && !dealtIn) return { tone: 'skip', label: t('On a break') };
+  if (p.skipped && street && !dealtIn) return { tone: 'skip', label: t('Skips this hand') };
   if (p.status === 'sitting-out') return { tone: 'idle', label: t('In next hand') };
-  if (!street) return { tone: 'idle', label: p.skipNext ? t('Skips a hand') : t('Ready') };
+  if (!street) return p.skipNext ? { tone: 'skip', label: t('Skips a hand') } : { tone: 'idle', label: t('Ready') };
   if (p.status === 'folded') return { tone: 'fold', label: t('Folded') };
   if (p.status === 'all-in') return { tone: 'allin', label: t('All-in {n}', { n: formatMoney(p.totalCommittedThisHand) }) };
   if (idx === currentPlayerIndex && !bettingClosed && !p.hasActed) return { tone: 'now', label: t('Deciding') };

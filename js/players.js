@@ -22,10 +22,11 @@ function buttonsFor(state, p) {
   if (p.kicked) return button('LET_BACK', t('Let back in'), { tone: '' });
   const online = net.isOnline(p.id);
   const list = [];
+  if (p.away) list.push(button('COME_BACK', t('Deal them in after all')));
   if (open.onPlayFor && street && !bettingClosed && state.players[currentPlayerIndex]?.id === p.id) list.push(button('playfor', t('Play this turn for them'), { tone: '' }));
   if (!online && p.status !== 'out') {
     if (street) list.push(button('SKIP_HAND', t('Skip this hand'), { tone: '', off: p.status !== 'active' || bettingClosed }));
-    else list.push(p.skipNext ? button('LET_BACK', t('Deal them in after all')) : button('SKIP_HAND', t('Skip the next hand'), { tone: '' }));
+    else if (!p.away) list.push(p.skipNext ? button('LET_BACK', t('Deal them in after all')) : button('SKIP_HAND', t('Skip the next hand'), { tone: '' }));
   }
   if (online && !net.isBot(p.id) && net.canPassHost()) list.push(button('host', t('Make host')));
   // Whoever opened the table can only be kicked once they are gone.
@@ -73,6 +74,28 @@ function openPlayers(ctx, { only = null, onPlayFor = null } = {}) {
   draw();
 }
 
+// One phone for everybody: who sits out until they are back.
+function openBreaks(ctx) {
+  const sheet = PN.openSheet({ title: t('Who is on a break'), subtitle: t('No cards and no blinds until they’re back') });
+  const redraw = () => {
+    const state = ctx.store.getState();
+    setHtml(sheet.body, `<ul class="people">${state.players.filter((p) => p.status !== 'out').map((p) => {
+      const { tone, label } = PN.playerStatus(state, state.players.indexOf(p));
+      return `<li class="person">${avatarHtml(p)}
+        <div class="person__who"><b>${escapeHtml(p.name)}</b><small><span class="status status--${tone}">${label}</span></small></div>
+        <button class="btn btn--sm ${p.away ? 'btn--primary' : 'btn--ghost'}" data-who="${escapeHtml(p.id)}">${p.away ? t('Is back') : t('Back later')}</button></li>`;
+    }).join('')}</ul>${state.table.street ? `<p class="people__note">${t('Someone still in this hand folds it.')}</p>` : ''}`);
+  };
+  sheet.body.addEventListener('click', (e) => {
+    const id = e.target.closest('[data-who]')?.dataset.who;
+    const p = id && ctx.store.getState().players.find((x) => x.id === id);
+    if (!p) return;
+    ctx.dispatch({ type: p.away ? 'COME_BACK' : 'SIT_OUT', payload: { playerId: id } });
+    redraw();
+  });
+  redraw();
+}
+
 // A labelled list of places to go. `items`: { icon, label, run, danger }.
 function openMenu(items) {
   const sheet = PN.openSheet({ title: t('Menu'), className: 'sheet--menu' });
@@ -80,6 +103,6 @@ function openMenu(items) {
   sheet.body.querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => { sheet.close(); items[b.dataset.i].run(); }));
 }
 
-Object.assign(PN, { openPlayers, updatePlayers: draw, openMenu });
+Object.assign(PN, { openPlayers, updatePlayers: draw, openBreaks, openMenu });
 
 })(window.PN = window.PN || {});

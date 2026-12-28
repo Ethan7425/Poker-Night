@@ -7,7 +7,7 @@
 (function (PN) {
 const {
   t, net, avatarHtml, escapeHtml, formatMoney, icon, moodFor, playerStatus, seatBadges,
-  spreadStack, takeChips, addChips, countValue, breakdownStack, getBetLimits, vibrate, setHtml,
+  spreadStack, playableStack, takeChips, addChips, countValue, breakdownStack, getBetLimits, vibrate, setHtml,
 } = PN;
 
 let lastDealt = null; // the hand whose cards already flew in, across visits
@@ -33,6 +33,7 @@ function mount(root, ctx) {
             <div class="board" data-board hidden></div>
           </div>
         </div>
+        <div data-result hidden></div>
       </div>
       <div class="live__dock">
         <div class="live__me">
@@ -55,6 +56,8 @@ function mount(root, ctx) {
     ...(net.isHost() ? [{ id: 'people', icon: 'people', label: t('Players: kick, skip, change host'), run: () => PN.openPlayers(ctx, { onPlayFor: playFor }) }] : []),
     { id: 'list', icon: 'list', label: t('Who did what'), run: () => PN.openStatusSheet(net.getState()) },
     { id: 'hands', icon: 'cards', label: t('Poker hands'), run: () => PN.openHandsPage({ mine: myHandName() }) },
+    ...breakItem(),
+    ...(PN.canSendFeedback() ? [{ id: 'feedback', icon: 'pencil', label: t('Send feedback'), run: () => PN.openFeedback() }] : []),
     { id: 'leave', icon: 'exit', label: t('Leave the table'), danger: true, run: () => { if (window.confirm(t('Leave the table? Your seat stays, and you can come back with the code.'))) ctx.leaveTable(); } },
   ]));
   const stopTimer = PN.screens.tournament.mountBlindTimer($('[data-timer]'), ctx);
@@ -75,6 +78,11 @@ function mount(root, ctx) {
   let sceneFailed = false;
   let actor = null; // whose seat chips fly from: { x, y } on the rim
   const drawn = {}; // what each part last showed, to animate only changes
+
+  // After a hand the result covers the table, until you put it away.
+  let dealTimer = null; // counts down on the deal button
+  let hidden = null; // the hand it was put away for
+  const drawResult = PN.createResult($('[data-result]'), { onHide: () => { hidden = state.table.handNumber; update(); } });
 
   const viewer = () => state.players.find((p) => p.id === (playingFor || net.me));
   const current = () => (state.table.street && !state.table.bettingClosed ? state.players[state.table.currentPlayerIndex] : null);
@@ -112,7 +120,24 @@ function mount(root, ctx) {
       if (p.currentBet < known.bet) bet = spreadStack(p.currentBet, denoms, 1);
     }
     if (current()?.id !== p.id) pending = [];
+    makeChange(p);
     known = { key, stack: p.stack, bet: p.currentBet };
+  }
+
+  // The bank swaps chips whenever one is missing that you could still bet, so
+  // any amount can be put together at any time.
+  function makeChange(p) {
+    const denoms = state.settings.chipDenominations;
+    const left = p.stack - pendingAmount(p);
+    const pushed = countValue(pending);
+    const rest = addChips(stack, pushed, -1) || {};
+    const missing = (chips) => denoms.map((d) => d.value).filter((v) => v > 0 && v <= left && !chips[v]);
+    const lacks = missing(rest);
+    if (!lacks.length) return;
+    const swapped = playableStack(left, denoms);
+    const still = missing(swapped);
+    // When they can't all be there, it's the biggest that has to go.
+    if (still.length < lacks.length || (still.length === lacks.length && Math.max(...still) > Math.max(...lacks))) stack = addChips(swapped, pushed);
   }
 
   function drawChips() {
@@ -151,6 +176,7 @@ function mount(root, ctx) {
     if (!canAct() || pendingAmount(p) >= p.stack) return false;
     if ((stack[value] || 0) <= (countValue(pending)[value] || 0)) return false;
     pending.push(value);
+    makeChange(p);
     vibrate(10);
     drawChips();
     drawDock();
@@ -175,6 +201,7 @@ function mount(root, ctx) {
       stack = addChips(spreadStack(p.stack - amount, denoms), chips);
     }
     pending = Object.entries(chips).flatMap(([v, n]) => Array(n).fill(Number(v)));
+    makeChange(p);
     PN.playChipTick();
     drawChips();
     drawDock();
@@ -210,7 +237,7 @@ function mount(root, ctx) {
 
   // The seat that last put chips in, or the one that just won them.
   function lastActor() {
-    const last = [...state.actionHistory].reverse().find((a) => (a.payload?.playerId && a.type !== 'KICK') || a.type === 'AWARD_POT');
+    const last = [...state.actionHistory].reverse().find((a) => (a.payload?.playerId && !['KICK', 'SIT_OUT', 'COME_BACK'].includes(a.type)) || a.type === 'AWARD_POT');
     const id = last?.type === 'AWARD_POT' ? last.payload.awards[0]?.winners[0]?.playerId : last?.payload.playerId;
     const i = state.players.findIndex((p) => p.id === id);
     return i < 0 || id === viewer()?.id ? null : seatSpot(i);
@@ -265,7 +292,7 @@ function mount(root, ctx) {
       setHtml(face, shown ? shown.map((c) => PN.cardHtml(c)).join('')
         : `${avatarHtml(p, { mood: winner ? 'joy' : moodFor(p), live: tone === 'now' || winner })}<span class="tile__badges">${seatBadges(state, i)}</span>`);
       // Tiny tiles have one line for both.
-      const pill = state.table.street && said ? `<span class="status status--${tone}">${said}</span>` : '';
+      const pill = (state.table.street || tone === 'skip') && said ? `<span class="status status--${tone}">${said}</span>` : '';
       const gone = away ? `<span class="status status--away">${t('Offline')}</span>` : '';
       const line = size === 'tiny' ? (gone || pill || formatMoney(p.stack)) : (gone || pill);
       setHtml(chips, formatMoney(p.stack));
@@ -288,13 +315,7 @@ function mount(root, ctx) {
     update();
   }
 
-  function lastWinners() {
-    const award = [...state.actionHistory].reverse().find((a) => a.type === 'AWARD_POT');
-    const sums = new Map();
-    award?.payload.awards.forEach((a) => a.winners.forEach((w) => sums.set(w.playerId, (sums.get(w.playerId) || 0) + w.amount)));
-    return [...sums].map(([id, amount]) => ({ id, amount, name: state.players.find((p) => p.id === id)?.name || '?' }));
-  }
-
+  const lastWinners = () => PN.lastWinners(state);
 
   // The five cards in the middle, when the app deals them.
   function boardHtml() {
@@ -383,11 +404,12 @@ function mount(root, ctx) {
     const cur = current();
     const hostName = escapeHtml(state.players.find((x) => x.id === net.getRoom().meta?.host)?.name || t('the host'));
     if (p?.status === 'out') return `${t('You’re out of chips.')} ${state.meta.mode !== 'cash' ? '' : net.isHost() ? t('You can add a rebuy from the table view.') : t('Ask {name} for a rebuy.', { name: hostName })}`;
+    if (p?.away) return t('You’re on a break');
     if (!street) return net.isHost() ? t(state.settings.appCards ? 'Ready for the next hand' : 'Shuffle, then deal') : t('Waiting for {name} to deal', { name: hostName });
     if (!cur && state.cards) return t('Revealing the cards');
     if (!cur) return net.isHost() ? t('Betting is done') : t('Waiting for {name} to award the pot', { name: hostName });
     if (!PN.dealer.boardReady(state)) return t('Dealing');
-    if (p?.status === 'sitting-out') return t('You’re in next hand');
+    if (p?.status === 'sitting-out') return p.skipped ? t('You skip this hand, you’re in the next one') : t('You’re in next hand');
     return t('{name} is deciding', { name: escapeHtml(cur.name) });
   }
 
@@ -402,14 +424,39 @@ function mount(root, ctx) {
     if (net.isHost()) {
       if (!street) {
         const enough = PN.nextHandPlayers(state).length >= 2;
-        main = `<button class="btn btn--primary" data-do="deal" ${enough ? '' : 'disabled'}>${enough ? t('Deal next hand') : t('Not enough players')}</button>`;
+        const wait = PN.dealWait(state);
+        clearTimeout(dealTimer);
+        if (wait) dealTimer = setTimeout(() => { if (el.isConnected && state) drawDock(); }, 250);
+        const label = !enough ? t('Not enough players') : wait ? t('Next hand in {n}', { n: wait }) : t('Deal next hand');
+        main = `<button class="btn btn--primary" data-do="deal" ${enough && !wait ? '' : 'disabled'}>${label}</button>`;
       } else if (bettingClosed && !state.cards) main = button('award', t('Award the pot'));
       else if (cur && !net.isOnline(cur.id) && PN.dealer.boardReady(state)) {
         main = button('playfor', t('Play for {name}', { name: escapeHtml(cur.name) }));
         if (!net.getRoom().seats[cur.id]?.guest) main = button('skip', t('Skip hand'), '') + main;
       }
     }
+    // Room for one more next to a single button or a line of text.
+    if (!main.includes('data-do="skip"')) {
+      if (p.away) main += button('back', t('I’m back'), 'btn--light');
+      else if (canBreak(p) && !inHand(p)) main += button('break', t('Back later'), 'btn--ghost');
+    }
     return takeoverRows(button, text) || { tools: playHtml(p), main };
+  }
+
+  const inHand = (p) => Boolean(state.table.street) && ['active', 'all-in'].includes(p.status);
+  const canBreak = (p) => !playingFor && !p.away && p.status !== 'out';
+
+  function breakItem() {
+    const p = net.getState().players.find((x) => x.id === net.me);
+    if (!p || p.status === 'out') return [];
+    return [{ id: 'break', icon: 'clock', label: p.away ? t('I’m back') : t('Come back later'), run: () => run(p.away ? 'back' : 'break') }];
+  }
+
+  function takeBreak() {
+    const p = state.players.find((x) => x.id === net.me);
+    if (!p || p.away) return;
+    if (p.status === 'active' && inHand(p) && !window.confirm(t('Fold this hand and skip the next ones until you’re back?'))) return;
+    ctx.dispatch({ type: 'SIT_OUT', payload: { playerId: net.me } });
   }
 
   // The host is gone: wait a little, ask, and let the others agree or not.
@@ -544,11 +591,13 @@ function mount(root, ctx) {
     if (what === 'fold') act('FOLD');
     if (what === 'main') { const m = mainAction(viewer()); act(m.type, m.to); }
     if (what === 'clear') { pending = []; drawChips(); drawDock(); }
-    if (what === 'deal') ctx.dispatch({ type: 'START_HAND', payload: {} });
+    if (what === 'deal' && !PN.dealWait(state)) ctx.dispatch({ type: 'START_HAND', payload: {} });
     if (what === 'award') PN.openAwardSheet(ctx, state);
     if (what === 'playfor') playFor(current()?.id);
     if (what === 'skip') ctx.dispatch({ type: 'SKIP_HAND', payload: { playerId: current()?.id } });
     if (what === 'stopfor') { playingFor = null; update(); }
+    if (what === 'break') takeBreak();
+    if (what === 'back') ctx.dispatch({ type: 'COME_BACK', payload: { playerId: net.me } });
     if (what === 'claim') net.askForHost();
     if (what === 'agree') net.voteForHost(true);
     if (what === 'decline') net.voteForHost(false);
@@ -574,14 +623,22 @@ function mount(root, ctx) {
     drawSeats();
     drawPot();
     drawDock();
+    const over = PN.hasResult(state) && hidden !== handNumber;
+    $('[data-result]').hidden = !over;
+    $('[data-area]').classList.toggle('has-result', over);
+    $('[data-seats]').inert = over;
+    $('[data-felt]').inert = over;
+    if (over) drawResult(state, net.me);
 
     const myTurn = current()?.id === net.me;
     el.classList.toggle('is-my-turn', canAct());
     if (myTurn && !wasMyTurn) { PN.playHandoffChime(); vibrate([40, 60, 90]); }
     wasMyTurn = myTurn;
     if (lastStreet && !street && lastWinners().some((w) => w.id === net.me)) {
-      PN.burstConfetti(el);
-      PN.playAwardChime();
+      if (!Object.keys(state.cards?.shown || {}).length) { // a showdown has its own
+        PN.burstConfetti(el);
+        PN.playAwardChime();
+      }
       vibrate([30, 40, 30, 40, 90]);
     }
     lastStreet = street;
@@ -609,6 +666,7 @@ function mount(root, ctx) {
     update,
     unmount: () => {
       document.removeEventListener('visibilitychange', keepAwake);
+      clearTimeout(dealTimer);
       resized.disconnect();
       stopPeek();
       lock?.release();

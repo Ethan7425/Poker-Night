@@ -87,6 +87,14 @@ function mount(root, ctx) {
       ctx.dispatch({ type: 'RESET_GAME' });
     });
     actions.appendChild(newGameBtn);
+
+    if (PN.canSendFeedback()) {
+      const feedbackBtn = document.createElement('button');
+      feedbackBtn.className = 'btn btn--ghost btn--block';
+      feedbackBtn.textContent = t('How was the app? Send feedback');
+      feedbackBtn.addEventListener('click', () => PN.openFeedback());
+      actions.appendChild(feedbackBtn);
+    }
   }
 
   function renderAllTime() {

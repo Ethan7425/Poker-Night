@@ -127,6 +127,19 @@ function spreadStack(amount, denominations, small = 5) {
   return counts;
 }
 
+// Like spreadStack, but with at least one of every chip the amount can hold.
+// When they don't all fit together, the biggest are left out.
+function playableStack(amount, denominations) {
+  const usable = denominations.filter((d) => d.value > 0 && d.value <= amount).sort((a, b) => a.value - b.value);
+  for (; usable.length > 1; usable.pop()) {
+    for (let small = 5; small > 0; small -= 1) {
+      const counts = spreadStack(amount, usable, small);
+      if (usable.every((d) => counts[d.value])) return counts;
+    }
+  }
+  return spreadStack(amount, denominations);
+}
+
 function countValue(values) {
   const counts = {};
   values.forEach((v) => { counts[v] = (counts[v] || 0) + 1; });
@@ -155,6 +168,7 @@ function takeChips(counts, amount) {
 }
 
 PN.spreadStack = spreadStack;
+PN.playableStack = playableStack;
 PN.countValue = countValue;
 PN.addChips = addChips;
 PN.takeChips = takeChips;

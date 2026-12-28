@@ -138,7 +138,10 @@ function openAwardSheet(ctx, state) {
     confirmBtn.disabled = true;
 
     ctx.dispatch({ type: 'AWARD_POT', payload: { awards } });
-    setTimeout(sheet.close, 900);
+    setTimeout(() => {
+      sheet.close();
+      if (!ctx.online) PN.openResult(ctx.store.getState());
+    }, 900);
   });
 }
 
@@ -192,6 +195,8 @@ function mount(root, ctx) {
         { id: 'list', icon: 'list', label: t('Who did what'), run: () => PN.openStatusSheet(state) },
         { id: 'hands', icon: 'cards', label: t('Poker hands'), run: () => PN.openHandsPage() },
         { id: 'history', icon: 'clock', label: t('Hand history'), run: () => ctx.navigate('history') },
+        ...(ctx.online ? [] : [{ id: 'breaks', icon: 'people', label: t('Who is on a break'), run: () => PN.openBreaks(ctx) }]),
+        ...(PN.canSendFeedback() ? [{ id: 'feedback', icon: 'pencil', label: t('Send feedback'), run: () => PN.openFeedback() }] : []),
         ...(ctx.online ? [] : [{ id: 'home', icon: 'exit', label: t('Back to the start'), run: () => ctx.navigate('home') }]),
       ]);
     });
@@ -216,7 +221,7 @@ function mount(root, ctx) {
       return `<div class="tile tile--${tone} ${away ? 'is-away' : ''}">
         <span class="tile__face">${state.cards?.shown[p.id] ? state.cards.shown[p.id].map((c) => PN.cardHtml(c)).join('') : `${avatarHtml(p, { mood: moodFor(p), live: tone === 'now' })}<span class="tile__badges">${seatBadges(state, idx)}</span>`}</span>
         <span class="tile__text"><span class="tile__name">${escapeHtml(p.name)}</span><span class="tile__stack">${formatMoney(p.stack)}</span>
-        <span class="tile__status">${away ? `<span class="status status--away">${t('Offline')}</span>` : street || p.kicked || p.skipNext || p.status === 'out' ? `<span class="status status--${tone}">${label}</span>` : ''}</span></span>
+        <span class="tile__status">${away ? `<span class="status status--away">${t('Offline')}</span>` : street || p.kicked || p.skipNext || p.away || p.status === 'out' ? `<span class="status status--${tone}">${label}</span>` : ''}</span></span>
       </div>`;
     };
     const tiles = state.players.map(tile);
@@ -263,8 +268,15 @@ function mount(root, ctx) {
       const canDeal = PN.nextHandPlayers(state).length >= 2;
       const startBtn = document.createElement('button');
       startBtn.className = 'btn btn--primary overview__toolbar-full';
-      startBtn.textContent = canDeal ? t('Deal next hand') : t('Not enough players');
-      startBtn.disabled = !canDeal;
+      const countDown = () => {
+        const wait = PN.dealWait(state);
+        startBtn.textContent = !canDeal ? t('Not enough players') : wait ? t('Next hand in {n}', { n: wait }) : t('Deal next hand');
+        startBtn.disabled = !canDeal || wait > 0;
+        if (!wait) clearInterval(clock);
+      };
+      const clock = setInterval(countDown, 250);
+      cleanups.push(() => clearInterval(clock));
+      countDown();
       startBtn.addEventListener('click', () => {
         ctx.dispatch({ type: 'START_HAND', payload: {} });
         goToNextPlayer();

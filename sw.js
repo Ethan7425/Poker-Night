@@ -1,7 +1,7 @@
 // App-shell cache so the one-phone game keeps working with no signal.
 // Network first: at an online table every phone must run the same version.
 // The cache answers when the network fails or takes too long.
-const CACHE_NAME = 'poker-night-v10';
+const CACHE_NAME = 'poker-night-v14';
 const SLOW_MS = 3000;
 const SHELL_FILES = [
   './',
@@ -34,6 +34,7 @@ const SHELL_FILES = [
   './js/net.js',
   './js/chips3d.js',
   './js/status.js',
+  './js/result.js',
   './js/chat.js',
   './js/players.js',
   './js/screens/tournament.js',

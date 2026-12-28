@@ -38,7 +38,7 @@ const isDealtIn = (p) => p.status !== 'out' && p.status !== 'sitting-out';
 
 // Who gets cards when the next hand starts.
 function nextHandPlayers(state) {
-  return state.players.filter((p) => p.status !== 'out' && !p.kicked && !p.skipNext);
+  return state.players.filter((p) => p.status !== 'out' && !p.kicked && !p.skipNext && !p.away);
 }
 
 // Seats posting the blinds. Heads-up the dealer is the small blind.
@@ -177,13 +177,13 @@ function logAction(state, type, payload) {
   return { ...state, actionHistory: [...state.actionHistory, entry] };
 }
 
-// The host folds for a player who isn't there. It may not be their turn, so
-// play only moves on if it was.
-function foldAway(state, playerId) {
+// Folds for a player who isn't there. It may not be their turn, so play only
+// moves on if it was. `why` goes in the log.
+function foldAway(state, playerId, why = {}) {
   const { street, bettingClosed, currentPlayerIndex } = state.table;
   const idx = state.players.findIndex((p) => p.id === playerId);
   if (!street || bettingClosed || state.players[idx]?.status !== 'active') return state;
-  const next = logAction(updatePlayer(state, playerId, { status: 'folded' }), 'FOLD', { playerId, byHost: true });
+  const next = logAction(updatePlayer(state, playerId, { status: 'folded' }), 'FOLD', { playerId, byHost: true, ...why });
   if (isBettingOver(next)) return closeBetting(next);
   if (isRoundComplete(next)) return advanceStreet(next);
   return idx === currentPlayerIndex ? reducer(next, { type: 'PASS_TURN' }) : next;
@@ -292,8 +292,24 @@ function reducer(state, action) {
     // During a hand: folds for them. Between hands: leaves them out of the next.
     case 'SKIP_HAND': {
       const { playerId } = action.payload;
-      if (state.table.street) return foldAway(state, playerId);
-      return updatePlayer(state, playerId, { skipNext: true });
+      if (!state.table.street) return updatePlayer(state, playerId, { skipNext: true });
+      const next = foldAway(state, playerId);
+      return next === state ? state : updatePlayer(next, playerId, { skipped: true });
+    }
+
+    // A break: no cards and no blinds until they say they are back.
+    case 'SIT_OUT': {
+      const { playerId } = action.payload;
+      const player = state.players.find((p) => p.id === playerId);
+      if (!player || player.away || player.kicked || player.status === 'out') return state;
+      const next = foldAway(updatePlayer(state, playerId, { away: true }), playerId, { away: true });
+      return logAction(next, 'SIT_OUT', { playerId, byHost: true });
+    }
+
+    case 'COME_BACK': {
+      const { playerId } = action.payload;
+      if (!state.players.find((p) => p.id === playerId)?.away) return state;
+      return logAction(updatePlayer(state, playerId, { away: false }), 'COME_BACK', { playerId, byHost: true });
     }
 
     case 'LET_BACK': {
@@ -301,6 +317,7 @@ function reducer(state, action) {
       return updatePlayer(state, playerId, (p) => ({
         kicked: false,
         skipNext: false,
+        away: false,
         ...(p.kicked && p.status === 'out' && p.stack > 0
           ? { status: state.table.street ? 'sitting-out' : 'active', eliminated: false, eliminatedAtHand: null, finishPlace: null } : {}),
       }));
@@ -309,8 +326,9 @@ function reducer(state, action) {
     case 'START_HAND': {
       if (nextHandPlayers(state).length < 2) return state;
       let next = updateAllPlayers(state, (p) => (p.status === 'out' ? {} : {
-        status: p.skipNext ? 'sitting-out' : 'active',
+        status: p.skipNext || p.away || p.kicked ? 'sitting-out' : 'active',
         skipNext: false,
+        skipped: Boolean(p.skipNext), // sits this one out, for the status
         currentBet: 0,
         totalCommittedThisHand: 0,
         handStartStack: p.stack,
@@ -327,7 +345,7 @@ function reducer(state, action) {
 
       next = {
         ...next,
-        meta: { ...next.meta, phase: 'playing' },
+        meta: { ...next.meta, phase: 'playing', startedAt: next.meta.startedAt || Date.now() },
         table: {
           ...next.table,
           handNumber,
@@ -539,6 +557,7 @@ function reducer(state, action) {
           ...p.netHistory,
           { handNumber: next.table.handNumber, net: p.stack - p.handStartStack, stackAfter: p.stack },
         ],
+        lastNet: ['out', 'sitting-out'].includes(p.status) ? 0 : p.stack - p.handStartStack, // what this hand brought them
         status: p.status === 'out' ? 'out' : 'active',
         currentBet: 0,
         totalCommittedThisHand: 0,

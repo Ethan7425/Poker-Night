@@ -417,7 +417,7 @@ function avatarHtml(player, { mood = null, live = false, className = '' } = {}) 
 
 // The mood that matches what is happening to a player in the current hand.
 function moodFor(player) {
-  if (player.status === 'folded' || player.status === 'out') return 'asleep';
+  if (['folded', 'out', 'sitting-out'].includes(player.status) || player.away) return 'asleep';
   if (player.status === 'all-in') return 'sweat';
   return null;
 }

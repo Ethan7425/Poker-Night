@@ -79,7 +79,9 @@ localStore.subscribe((state) => {
   persistence.save(state);
   PN.announce(lastLocal, state);
   lastLocal = state;
-  if (!net.getRoom()) render();
+  if (net.getRoom()) return;
+  render();
+  PN.trackGame(state);
 });
 
 // ---- online tables ----
@@ -132,6 +134,7 @@ net.subscribe(() => {
   else if (mounted?.update) mounted.update();
   else if (route.screen === 'overview' && drawnFor() !== seen.drawn) render();
   followTable(room, state);
+  if (net.isHost()) PN.trackGame(state);
   PN.updatePlayers();
   PN.updateChat();
   PN.placeToast();

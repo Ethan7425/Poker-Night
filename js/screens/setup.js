@@ -373,7 +373,6 @@ function mount(root, ctx) {
       },
     });
     ctx.dispatch({ type: 'START_HAND', payload: {} });
-    PN.reportLaunch(ctx.store.getState());
     ctx.navigate(PN.nextScreen(ctx.store.getState()));
   }
 

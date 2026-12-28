@@ -105,6 +105,11 @@ function announce(before, after, me = null) {
   after.actionHistory.slice(sameHand ? before.actionHistory.length : 0).forEach((a) => {
     const player = find(a.payload?.playerId);
     if (a.type === 'KICK' && player) { toast(t('{name} was removed from the game', { name: player.name }), { player, tone: 'fold' }); return; }
+    if (a.payload?.away) return; // said by SIT_OUT
+    if (['SIT_OUT', 'COME_BACK'].includes(a.type) && player) {
+      if (player.id !== me) toast(t(a.type === 'SIT_OUT' ? '{name} will be back later' : '{name} is back', { name: player.name }), { player });
+      return;
+    }
     if (a.payload?.byHost && player) {
       if (player.id === me) toast(t('The host skipped you this hand'), { tone: 'fold' });
       else if (!player.kicked) toast(t('{name} is skipped this hand', { name: player.name }), { player, tone: 'fold' });

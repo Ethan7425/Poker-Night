@@ -55,6 +55,12 @@ function updateChat() {
 // Buttons of screens that are gone.
 const forget = () => buttons.forEach((el) => { if (!el.isConnected) buttons.delete(el); });
 
+function clock(at) {
+  if (!at) return '';
+  const time = new Date(at).toLocaleTimeString(PN.getLang() === 'fr' ? 'fr-FR' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  return `<time>${time}</time>`;
+}
+
 function drawMessages() {
   const list = sheet.body.querySelector('[data-messages]');
   const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
@@ -66,7 +72,7 @@ function drawMessages() {
     const who = people.get(m.by);
     return `<li class="msg ${mine ? 'msg--mine' : ''} ${first ? 'is-first' : ''}">
       ${mine ? '' : `<span class="msg__face">${first && who ? avatarHtml(who) : ''}</span>`}
-      <div class="msg__bubble">${first && !mine ? `<b>${escapeHtml(who?.name || m.name)}</b>` : ''}${escapeHtml(m.text)}</div></li>`;
+      <div class="msg__bubble">${first && !mine ? `<b>${escapeHtml(who?.name || m.name)}</b>` : ''}${escapeHtml(m.text)}${clock(m.at)}</div></li>`;
   }).join('') : `<li class="chat__empty">${t('Nobody said anything yet.')}</li>`;
   if (PN.setHtml(list, html) && atEnd) list.scrollTop = list.scrollHeight;
 }

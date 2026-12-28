@@ -13,6 +13,12 @@ const KEY = 'pokerNight.cardKey.v1';
 const CURVE = { name: 'ECDH', namedCurve: 'P-256' };
 const BOARD_SIZE = { preflop: 0, flop: 3, turn: 4, river: 5 };
 
+// How long a showdown lasts: the hands turn over one by one, then a moment of
+// suspense, then the winner. result.js plays it.
+const TURN_MS = 550;
+const DRUM_MS = 2600;
+const revealMs = (hands) => 500 + Math.min(hands, 6) * TURN_MS;
+
 const isSupported = () => Boolean(window.crypto?.subtle); // needs https
 
 const toText = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -109,8 +115,10 @@ function nextStep(state, me) {
   if (!table.bettingClosed) return boardReady(state) ? null : { type: 'DEAL_BOARD', upTo: BOARD_SIZE[table.street], wait: 450 };
   if (alive.length <= 1) return { type: 'AWARD_POT', wait: 1100 };
   if (!Object.keys(cards.shown).length) return { type: 'SHOW_CARDS', wait: 700 };
-  if (out < 5) return { type: 'DEAL_BOARD', upTo: Math.max(3, out + 1), wait: 1700 };
-  return { type: 'AWARD_POT', wait: 2600 };
+  // All-in before the river: the rest of the board comes card by card.
+  const already = BOARD_SIZE[table.street];
+  if (out < 5) return { type: 'DEAL_BOARD', upTo: Math.max(3, out + 1), wait: out === already ? revealMs(alive.length) + 700 : out === 4 ? 2300 : 1700 };
+  return { type: 'AWARD_POT', wait: (already === 5 ? revealMs(alive.length) : 700) + DRUM_MS };
 }
 
 async function buildAction(state, step) {
@@ -145,6 +153,6 @@ function run({ state, rev, isHost, me, send }) {
   timer = setTimeout(() => go(0), step.wait);
 }
 
-PN.dealer = { isSupported, publicKey: async () => (await keys()).pub, deal, myCards, boardReady, run };
+PN.dealer = { TURN_MS, DRUM_MS, revealMs, isSupported, publicKey: async () => (await keys()).pub, deal, myCards, boardReady, run };
 
 })(window.PN = window.PN || {});

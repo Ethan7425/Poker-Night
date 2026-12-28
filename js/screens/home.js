@@ -31,7 +31,10 @@ function mount(root, ctx) {
           <input id="home-code" type="text" maxlength="4" placeholder="${t('CODE')}" aria-label="${t('Table code')}" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${escapeHtml(ctx.params.code || '')}" />
           <button class="btn">${t('Join')}</button>
         </form>` : ''}
-        <button class="home__link" data-hands>${icon('cards')} ${t('Poker hands')}</button>
+        <div class="home__links">
+          <button class="home__link" data-hands>${icon('cards')} ${t('Poker hands')}</button>
+          ${PN.canSendFeedback() ? `<button class="home__link" data-feedback>${icon('pencil')} ${t('Feedback')}</button>` : ''}
+        </div>
       </div>
     </div>
   `;
@@ -46,6 +49,7 @@ function mount(root, ctx) {
     ctx.joinTable(el.querySelector('[data-join] input').value);
   });
   on('[data-hands]', 'click', () => PN.openHandsPage());
+  on('[data-feedback]', 'click', () => PN.openFeedback());
   on('[data-resume]', 'click', () => ctx.navigate('turn'));
   return () => el.remove();
 }
