@@ -54,6 +54,7 @@ function mount(root, ctx) {
   $('[data-menu]').addEventListener('click', () => PN.openMenu([
     { id: 'table', icon: 'table', label: t(net.isHost() ? 'Table, rebuys, end the game' : 'Table overview'), run: () => ctx.navigate('overview') },
     ...(net.isHost() ? [{ id: 'people', icon: 'people', label: t('Players: kick, skip, change host'), run: () => PN.openPlayers(ctx, { onPlayFor: playFor }) }] : []),
+    { id: 'history', icon: 'clock', label: t('Hand history'), run: () => ctx.navigate('history', { from: 'live' }) },
     { id: 'list', icon: 'list', label: t('Who did what'), run: () => PN.openStatusSheet(net.getState()) },
     { id: 'hands', icon: 'cards', label: t('Poker hands'), run: () => PN.openHandsPage({ mine: myHandName() }) },
     ...breakItem(),
@@ -440,7 +441,7 @@ function mount(root, ctx) {
       if (p.away) main += button('back', t('I’m back'), 'btn--light');
       else if (canBreak(p) && !inHand(p)) main += button('break', t('Back later'), 'btn--ghost');
     }
-    return takeoverRows(button, text) || { tools: playHtml(p), main };
+    return takeoverRows(button, text) || { tools: ggRow() || playHtml(p), main };
   }
 
   const inHand = (p) => Boolean(state.table.street) && ['active', 'all-in'].includes(p.status);
@@ -474,6 +475,40 @@ function mount(root, ctx) {
     }
     if (now.declinedMs) return { tools: text(t('The others said no. You can ask again in {n} s.', { n: Math.ceil(now.declinedMs / 1000) })), main: line };
     return { tools: text(t('The host is offline.')), main: button('claim', t('Ask to take over as host')) };
+  }
+
+  const resultShown = () => PN.hasResult(state) && hidden !== state.table.handNumber;
+
+  // While the result covers the chips: a GG for the winner, and for the
+  // winner who sent one.
+  function ggRow() {
+    if (state.table.street || playingFor || !resultShown()) return '';
+    const winners = lastWinners();
+    const from = net.ggs();
+    const line = (text) => `<p class="live__line live__gg">${text}</p>`;
+    if (winners.some((w) => w.id === net.me)) return from.length ? line(t('GG from {names}', { names: from.map((p) => escapeHtml(p.name)).join(', ') })) : '';
+    if (from.some((p) => p.id === net.me)) return line(t('GG sent'));
+    return `<button class="btn btn--sm" data-do="gg"><span>${winners.length > 1 ? t('Say GG to the winners') : t('Say GG to {name}', { name: escapeHtml(winners[0].name) })}</span></button>`;
+  }
+
+  // New ones float up over the result, on every phone.
+  let ggSeen = null;
+  function flyGGs() {
+    const from = net.ggs();
+    const key = (p) => `${state.table.handNumber}/${p.id}`;
+    const fresh = ggSeen ? from.filter((p) => !ggSeen.has(key(p))) : [];
+    ggSeen = new Set(from.map(key));
+    if (!fresh.length || !resultShown()) return;
+    if (lastWinners().some((w) => w.id === net.me)) { PN.playChipTick(); vibrate(20); }
+    if (PN.calm()) return;
+    fresh.forEach((p) => {
+      const bubble = document.createElement('div');
+      bubble.className = 'gg';
+      bubble.style.left = `${[12, 66, 38, 24, 54][from.indexOf(p) % 5]}%`;
+      bubble.innerHTML = `${PN.avatarHtml(p, { mood: 'joy' })}<b>GG</b>`;
+      $('[data-result]').appendChild(bubble);
+      setTimeout(() => bubble.remove(), 2400);
+    });
   }
 
   // Something to do with your hands while the others think.
@@ -596,6 +631,7 @@ function mount(root, ctx) {
     if (what === 'playfor') playFor(current()?.id);
     if (what === 'skip') ctx.dispatch({ type: 'SKIP_HAND', payload: { playerId: current()?.id } });
     if (what === 'stopfor') { playingFor = null; update(); }
+    if (what === 'gg') { net.sendGG(); vibrate(20); }
     if (what === 'break') takeBreak();
     if (what === 'back') ctx.dispatch({ type: 'COME_BACK', payload: { playerId: net.me } });
     if (what === 'claim') net.askForHost();
@@ -623,12 +659,15 @@ function mount(root, ctx) {
     drawSeats();
     drawPot();
     drawDock();
-    const over = PN.hasResult(state) && hidden !== handNumber;
+    const over = resultShown();
     $('[data-result]').hidden = !over;
     $('[data-area]').classList.toggle('has-result', over);
     $('[data-seats]').inert = over;
     $('[data-felt]').inert = over;
     if (over) drawResult(state, net.me);
+    flyGGs();
+    const mine = myCards();
+    if (mine) PN.rememberCards(state, mine);
 
     const myTurn = current()?.id === net.me;
     el.classList.toggle('is-my-turn', canAct());

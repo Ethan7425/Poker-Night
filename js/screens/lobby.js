@@ -74,7 +74,7 @@ function mount(root, ctx) {
       <button class="btn btn--primary btn--lg btn--block">${t('Add')}</button></form>`;
     sheet.body.querySelector('form').addEventListener('submit', (e) => {
       e.preventDefault();
-      const name = sheet.body.querySelector('input').value.trim();
+      const name = sheet.body.querySelector('input[type="text"]').value.trim();
       if (!name) return;
       net.addGuest({ ...guest, name });
       sheet.close();

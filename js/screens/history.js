@@ -61,12 +61,35 @@ function renderGraph(state) {
   return svg;
 }
 
+// Your own cards of every hand, also the ones you folded. They stay on this
+// phone: nobody else ever gets to see those.
+const MINE_KEY = 'pokerNight.myCards.v1'; // { session, hands: { <handNumber>: [card, card] } }
+let kept = null;
+
+function myPastCards(session) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MINE_KEY));
+    return saved?.session === session ? saved.hands : {};
+  } catch { return {}; }
+}
+
+function rememberCards(state, cards) {
+  const { sessionId } = state.meta;
+  const { handNumber } = state.table;
+  if (kept === `${sessionId}/${handNumber}`) return;
+  kept = `${sessionId}/${handNumber}`;
+  localStorage.setItem(MINE_KEY, JSON.stringify({ session: sessionId, hands: { ...myPastCards(sessionId), [handNumber]: cards } }));
+}
+
+const signed = (n) => `<span class="hand__net ${n > 0 ? 'is-up' : n < 0 ? 'is-down' : ''}">${n > 0 ? '+' : ''}${formatMoney(n)}</span>`;
+
 function mount(root, ctx) {
   const el = document.createElement('div');
   el.className = 'history';
-  const state = ctx.state;
-
-  const backTarget = state.meta.phase === 'playing' ? 'overview' : 'summary';
+  const me = ctx.online ? PN.net.me : null;
+  let state = ctx.state;
+  let drawn = null; // how many hands the list shows
+  let opened = null; // hand numbers unfolded
 
   el.innerHTML = `
     <div class="topbar">
@@ -75,48 +98,99 @@ function mount(root, ctx) {
       <span class="icon-btn-gap"></span>
     </div>
     <div class="history__body scroll-y">
-      <div class="history__graph" data-graph></div>
+      <details class="history__graph" data-graph><summary>${t('Chips over time')}</summary><div></div></details>
       <div data-log></div>
     </div>
   `;
   root.appendChild(el);
 
-  el.querySelector('[data-back]').addEventListener('click', () => ctx.navigate(backTarget));
-
-  const graphHost = el.querySelector('[data-graph]');
-  graphHost.appendChild(renderGraph(state));
-  const legend = document.createElement('div');
-  legend.className = 'history__legend';
-  state.players.forEach((p) => {
-    const item = document.createElement('div');
-    item.className = 'legend-item';
-    item.innerHTML = `${avatarHtml(p)}${escapeHtml(p.name)}`;
-    legend.appendChild(item);
+  el.querySelector('[data-back]').addEventListener('click', () => {
+    if (ctx.store.getState().meta.phase !== 'playing') ctx.navigate('summary');
+    else ctx.navigate(ctx.params?.from === 'live' ? 'live' : 'overview');
   });
-  graphHost.appendChild(legend);
 
-  const logHost = el.querySelector('[data-log]');
-  if (!state.handHistoryLog.length) {
-    logHost.innerHTML = `<div class="center-msg" style="padding:2rem 0">${t('No hands recorded yet.')}</div>`;
-  } else {
-    [...state.handHistoryLog].reverse().forEach((h) => {
-      const item = document.createElement('div');
-      item.className = 'hand-log-item';
-      const winnerText = h.winners.map((w) => {
-        const p = state.players.find((pp) => pp.id === w.playerId);
-        return `${p ? escapeHtml(p.name) : '?'} +${formatMoney(w.amount)}`;
-      }).join(', ');
-      item.innerHTML = `
-        <div class="hand-log-item__title">${t('Hand {n}', { n: h.handNumber })}<span>${t('Pot {n}', { n: formatMoney(h.potTotal) })}</span></div>
-        <div class="hand-log-item__winners">${winnerText}${h.handName ? ` · ${t(h.handName)}` : ''}</div>
-      `;
-      logHost.appendChild(item);
-    });
+  const graph = el.querySelector('[data-graph]');
+  graph.addEventListener('toggle', () => {
+    if (!graph.open) return;
+    const legend = state.players.map((p) => `<div class="legend-item">${avatarHtml(p)}${escapeHtml(p.name)}</div>`).join('');
+    graph.lastElementChild.innerHTML = `<div class="history__legend">${legend}</div>`;
+    graph.lastElementChild.prepend(renderGraph(state));
+  });
+
+  const netOf = (p, h) => p.netHistory.find((x) => x.handNumber === h.handNumber)?.net || 0;
+
+  // Somebody who only got back chips nobody called didn't win anything.
+  function winnersOf(h) {
+    const all = state.players.filter((p) => h.winners.some((w) => w.playerId === p.id));
+    const gained = all.filter((p) => netOf(p, h) > 0);
+    return gained.length ? gained : all;
   }
 
-  return () => { root.removeChild(el); };
+  function headHtml(h) {
+    const winners = winnersOf(h);
+    const title = winners.length > 1 ? t('Split pot') : winners[0]?.id === me && me ? t('You win') : t('{name} wins', { name: escapeHtml(winners[0]?.name || '?') });
+    const how = h.handName ? t(h.handName) : h.shown ? t('everyone else folded') : '';
+    const mine = state.players.find((p) => p.id === me);
+    return `<span class="past__faces">${winners.slice(0, 2).map((p) => avatarHtml(p)).join('')}</span>
+      <span class="past__what"><b>${title}</b><small>${t('Hand {n}', { n: h.handNumber })}${how ? ` · ${how}` : ''}</small></span>
+      <span class="past__sum"><b>${formatMoney(h.potTotal)}</b>${mine ? `<small>${t('You')} ${signed(netOf(mine, h))}</small>` : ''}</span>`;
+  }
+
+  function bodyHtml(h) {
+    const board = h.board || [];
+    const winners = winnersOf(h).map((p) => p.id);
+    const secret = myPastCards(state.meta.sessionId)[h.handNumber];
+    const cardsOf = (p) => h.shown?.[p.id] || (p.id === me ? secret : null);
+    const first = h.shown?.[winners[0]];
+    const best = first && board.length === 5 ? PN.bestHand([...first, ...board]).cards : null;
+    const list = state.players
+      .filter((p) => winners.includes(p.id) || cardsOf(p) || netOf(p, h) || h.folded?.includes(p.id))
+      .sort((a, b) => winners.includes(b.id) - winners.includes(a.id) || Boolean(h.shown?.[b.id]) - Boolean(h.shown?.[a.id]));
+    const rows = list.map((p) => {
+      const won = winners.includes(p.id);
+      const cards = cardsOf(p);
+      const folded = h.folded?.includes(p.id);
+      const words = [folded ? t('Folded') : '', cards && board.length ? t(PN.handName([...cards, ...board])) : ''].filter(Boolean).join(' · ');
+      return `<li class="hand ${won ? 'is-won' : ''}" style="--i:0;--c:${p.colorTag}">${avatarHtml(p)}
+        <div class="hand__who"><b>${p.id === me ? t('You') : escapeHtml(p.name)}</b><small>${words ? `<span>${words}</span>` : ''}${signed(netOf(p, h))}</small>
+          ${cards && !h.shown?.[p.id] ? `<small class="past__secret">${t('Only you see these')}</small>` : ''}</div>
+        ${cards ? `<div class="hand__cards">${cards.map((c) => PN.cardHtml(c, won && best?.includes(c) ? 'is-best' : '')).join('')}</div>` : h.shown ? `<div class="hand__cards is-hidden">${PN.cardHtml(null)}${PN.cardHtml(null)}</div>` : ''}</li>`;
+    }).join('');
+    return `${board.length ? `<div class="board past__board">${board.map((c) => PN.cardHtml(c, best ? (best.includes(c) ? 'is-best' : 'is-idle') : '')).join('')}</div>` : ''}<ul>${rows}</ul>`;
+  }
+
+  function draw() {
+    const hands = [...state.handHistoryLog].reverse();
+    if (drawn === hands.length) return;
+    drawn = hands.length;
+    const host = el.querySelector('[data-log]');
+    if (!hands.length) { host.innerHTML = `<div class="center-msg" style="padding:2rem 0">${t('No hands recorded yet.')}</div>`; return; }
+    const show = opened || new Set([hands[0].handNumber]); // the last hand, until you choose
+    host.innerHTML = '';
+    hands.forEach((h) => {
+      const item = document.createElement('details');
+      item.className = 'past';
+      item.innerHTML = `<summary>${headHtml(h)}</summary><div class="past__body"></div>`;
+      const fill = () => { if (item.open) PN.setHtml(item.lastElementChild, bodyHtml(h)); };
+      item.open = show.has(h.handNumber);
+      fill();
+      item.addEventListener('toggle', fill);
+      item.querySelector('summary').addEventListener('click', () => {
+        opened = opened || new Set(show);
+        if (item.open) opened.delete(h.handNumber); else opened.add(h.handNumber); // about to change
+      });
+      host.appendChild(item);
+    });
+  }
+  draw();
+
+  return {
+    update: () => { state = ctx.store.getState(); if (state) draw(); },
+    unmount: () => { root.removeChild(el); },
+  };
 }
 
+PN.rememberCards = rememberCards;
 PN.screens = PN.screens || {};
 PN.screens.history = { mount };
 

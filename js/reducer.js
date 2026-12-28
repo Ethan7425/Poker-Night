@@ -548,6 +548,9 @@ function reducer(state, action) {
             handName: action.payload.handName || null,
             winners: awards.flatMap((a) => a.winners.map((w) => ({ ...w, potId: a.potId }))),
             stacksAfter,
+            folded: next.players.filter((p) => p.status === 'folded').map((p) => p.id),
+            // Only what everyone saw: cards nobody showed stay secret.
+            ...(state.cards ? { board: state.cards.board, shown: state.cards.shown || {} } : {}),
           },
         ],
       };

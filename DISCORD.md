@@ -4,10 +4,10 @@
   updates itself after every hand: players, time played, hands, when it
   started, last hand, biggest pot, type of game, who played. Its title says:
   - 🟢 Game in progress: the app is open on the phone that runs the game.
-  - ⏸️ Not playing right now: that phone closed the app, left or is locked. It
-    goes back to 🟢 if they return.
-  - 🏁 Game over: they pressed "End session", started another game, or the
-    table was deleted. If you delete a table in Firebase while nobody has the
+  - ⏸️ Not playing right now: that phone closed the app or is locked, and
+    since when. It goes back to 🟢 if they return.
+  - 🏁 Game over: they pressed "End session", left the game, started another
+    one, or the table was deleted. Back to 🟢 if the game goes on after all. If you delete a table in Firebase while nobody has the
     app open, the card changes when that phone next opens it.
   A phone that dies or loses its internet can't tell Discord, so "Last hand"
   is the one to trust then.

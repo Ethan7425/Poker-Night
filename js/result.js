@@ -80,7 +80,7 @@ function handsHtml(state, me) {
     return `<li class="hand ${won ? 'is-won' : over ? 'is-lost' : ''}" style="--i:${i};--c:${p.colorTag}">
       ${avatarHtml(p, { mood: won ? 'joy' : null })}
       <div class="hand__who"><b>${p.id === me ? t('You') : escapeHtml(p.name)}</b><small>${showdown ? `<span>${secret ? '· · ·' : t(PN.handName([...shown[p.id], ...state.cards.board]))}</span>` : ''}${net}</small></div>
-      ${showdown ? `<div class="hand__cards">${shown[p.id].map((c) => PN.cardHtml(c, won && best?.includes(c) ? 'is-best' : '')).join('')}</div>` : ''}
+      ${showdown ? `<div class="hand__cards">${shown[p.id].map((c) => PN.cardHtml(c, won && best ? (best.includes(c) ? 'is-best' : 'is-idle') : '')).join('')}</div>` : ''}
     </li>`;
   }).join('');
 }
@@ -154,6 +154,27 @@ function createResult(host, { onHide = null } = {}) {
     PN.vibrate([90, 40, 40]);
   }
 
+  // The biggest cards with which every hand still fits. Widths of a card on the
+  // board, in the winner's hand and in the others'.
+  const SIZES = [[52, 60, 50], [48, 56, 46], [46, 52, 42], [42, 48, 38], [38, 44, 34], [34, 40, 31], [30, 36, 28], [27, 32, 25], [24, 28, 23]];
+  function fit() {
+    if (!hands.children.length || !host.clientHeight) return;
+    // Two hands side by side also need room for a name.
+    const widest = hands.classList.contains('is-many') ? Math.max(23, (hands.clientWidth / 2 - 104) / 2) : 99;
+    host.classList.add('is-sizing'); // sizes that glide can't be measured
+    SIZES.some(([onBoard, won, other]) => {
+      host.style.setProperty('--board', `${onBoard}px`);
+      host.style.setProperty('--won', `${won}px`);
+      host.style.setProperty('--other', `${Math.min(other, widest)}px`);
+      const above = board.hidden ? hero : board;
+      const room = host.clientHeight - above.offsetTop - above.offsetHeight - 26;
+      const last = hands.lastElementChild;
+      return last.offsetTop + last.offsetHeight - hands.firstElementChild.offsetTop <= room;
+    });
+    host.classList.remove('is-sizing');
+  }
+  new ResizeObserver(fit).observe(host);
+
   function draw(state, me) {
     const winner = state.table.street ? null : state.players.find((p) => p.id === lastWinners(state)[0]?.id);
     host.style.setProperty('--c', winner?.colorTag || 'var(--sky)');
@@ -174,7 +195,7 @@ function createResult(host, { onHide = null } = {}) {
     const n = hands.children.length;
     hands.hidden = !n;
     hands.classList.toggle('is-many', n > 3);
-    hands.classList.toggle('is-few', n < 3);
+    fit();
   }
   draw.boom = boom;
   return draw;

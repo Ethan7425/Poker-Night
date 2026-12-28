@@ -482,7 +482,7 @@ function mountAvatarEditor(root, player) {
           <span style="background:${c}"></span></button>`).join('')
         + `<label class="av-option av-option--custom"><input type="color" value="${PN.escapeHtml(player.colorTag)}" aria-label="${t('Custom color')}" />${t('Custom')}</label>`;
       host.querySelectorAll('[data-color]').forEach((b) => b.addEventListener('click', () => { player.colorTag = b.dataset.color; render(); }));
-      host.querySelector('input').addEventListener('change', (e) => { player.colorTag = e.target.value; render(); });
+      host.querySelector('input[type="color"]').addEventListener('change', (e) => { player.colorTag = e.target.value; render(); });
       return;
     }
     // Show what is being chosen, not the hat on top of it.

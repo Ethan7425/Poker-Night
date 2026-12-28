@@ -57,11 +57,12 @@ function playChipTick() { play('chip'); }
 
 // ---- haptics ----
 // Android phones vibrate. iPhones don't let websites do that; the nearest thing
-// is the tick of a system switch, which iOS 17.4 to 26.4 also gives when a
-// script flips one during a tap. Elsewhere nothing happens.
+// is the tick of a system switch. iOS 17.4 to 26.4 also gives it when a script
+// flips one during a tap; since 26.5 only a finger can, see fingerSwitch.
 const SHORTEST = 15; // anything less can't be felt on many phones
 let lastBuzz = 0;
 let flipSwitch = null;
+let fingerTick = 0; // when a finger last flipped a switch
 
 function tickSwitch() {
   if (flipSwitch === null) {
@@ -91,7 +92,7 @@ function vibrate(pattern) {
   }
   let at = 0;
   list.forEach((ms, i) => {
-    if (i % 2 === 0) { if (at) setTimeout(tickSwitch, at); else tickSwitch(); }
+    if (i % 2 === 0) { if (at) setTimeout(tickSwitch, at); else if (Date.now() - fingerTick > 150) tickSwitch(); }
     at += Math.max(ms, 40);
   });
 }
@@ -100,6 +101,43 @@ function vibrate(pattern) {
 document.addEventListener('click', (e) => {
   if (e.target.closest?.('button, summary') && Date.now() - lastBuzz > 60) vibrate(SHORTEST);
 });
+
+// iPhones: an invisible label over every button, tied to a hidden switch. The
+// finger lands on the label, iOS flips the switch and ticks, and the button
+// gets its click right after: by then it may remove itself from the page.
+function fingerSwitch(button) {
+  if (button.querySelector(':scope > .tick')) return;
+  const label = document.createElement('label');
+  label.className = 'tick';
+  label.setAttribute('aria-hidden', 'true');
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.setAttribute('switch', '');
+  input.tabIndex = -1;
+  input.addEventListener('click', (e) => e.stopPropagation());
+  label.appendChild(input);
+  label.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (button.disabled) { e.preventDefault(); return; }
+    fingerTick = Date.now();
+    setTimeout(() => button.click(), 0);
+  });
+  if (getComputedStyle(button).position === 'static') button.style.position = 'relative';
+  button.appendChild(label);
+}
+
+if (!navigator.vibrate && navigator.maxTouchPoints > 0 && 'switch' in document.createElement('input')) {
+  new MutationObserver((changes) => changes.forEach(({ target, addedNodes }) => {
+    if (!addedNodes.length) return;
+    const around = target.closest('button'); // its contents were replaced
+    if (around) { if (around.isConnected) fingerSwitch(around); return; }
+    addedNodes.forEach((node) => {
+      if (node.nodeType !== 1 || !node.isConnected) return;
+      if (node.matches('button')) fingerSwitch(node);
+      node.querySelectorAll('button').forEach(fingerSwitch);
+    });
+  })).observe(document.documentElement, { childList: true, subtree: true });
+}
 
 PN.unlockAudio = unlockAudio;
 PN.playHandoffChime = playHandoffChime;

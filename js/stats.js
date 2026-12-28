@@ -42,6 +42,13 @@ function duration(ms) {
 // Hands that were played to the end.
 const handsDone = (state) => state.table.handNumber - (state.table.street ? 1 : 0);
 
+const look = (status, test) => ({
+  title: `${test ? TEST : ''}${STATUS[status].title}`,
+  color: STATUS[status].color,
+  // Discord counts on by itself: "3 hours ago".
+  description: status === 'paused' ? `App closed or phone locked <t:${Math.floor(Date.now() / 1000)}:R>` : undefined,
+});
+
 function gameCard(state, status) {
   const { hostname } = window.location;
   const online = Boolean(PN.net.getRoom());
@@ -60,8 +67,7 @@ function gameCard(state, status) {
   const field = (name, value) => ({ name, value: String(value), inline: true });
   return {
     embeds: [{
-      title: `${test ? TEST : ''}${STATUS[status].title}`,
-      color: STATUS[status].color,
+      ...look(status, test),
       fields: [
         field('Players', `${state.players.length - bots}${bots ? ` + ${bots} virtual` : ''}`),
         field('Time played', duration(end - started)),
@@ -142,14 +148,13 @@ function trackGame(state) {
   const message = gameCard(state, status);
   const save = () => { forget(session); saveCard(session, { code, status, sent: news, message }); };
   // A moment later: after a reload the finished hands come in one by one.
-  if (status === 'over') { save(); queue(session); } else waiting[session] = { save, timer: setTimeout(() => { save(); queue(session); }, 1200) };
+  if (status === 'over') { save(); queue(session); } else waiting[session] = { session, code, save, timer: setTimeout(() => { save(); queue(session); }, 1200) };
 }
 
 // Changes only what the card says about the game: paused or over.
 function setStatus(card, status) {
   const [embed] = card.message.embeds;
-  const title = `${embed.title.startsWith(TEST) ? TEST : ''}${STATUS[status].title}`;
-  const message = { embeds: [{ ...embed, title, color: STATUS[status].color }] };
+  const message = { embeds: [{ ...embed, ...look(status, embed.title.startsWith(TEST)) }] };
   saveCard(card.session, { status, sent: status, message });
   // Not in the queue if possible: the app may be gone in a moment.
   if (card.id) sendCard(card.session);
@@ -162,9 +167,10 @@ function pauseCards() {
   savedCards().filter((c) => c.message && c.status === 'playing').forEach((c) => setStatus(c, 'paused'));
 }
 
-// Games that no longer exist: those `which` says yes to.
+// Games that were quit or no longer exist: those `which` says yes to. Going
+// on with one after all opens its card again.
 function closeCards(which) {
-  if (savedCards().some((c) => c.status !== 'over' && which(c))) Object.values(waiting).forEach((w) => w.save());
+  Object.values(waiting).filter(which).forEach((w) => w.save());
   savedCards().filter((c) => c.message && c.status !== 'over' && which(c)).forEach((c) => setStatus(c, 'over'));
 }
 

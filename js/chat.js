@@ -103,7 +103,7 @@ function openChat() {
       <input type="text" maxlength="${net.CHAT_MAX}" placeholder="${t('Say something')}" aria-label="${t('Say something')}" autocomplete="off" enterkeyhint="send" />
       <button class="icon-btn chat__send" aria-label="${t('Send')}">${icon('send')}</button>
     </form>`;
-  const input = sheet.body.querySelector('input');
+  const input = sheet.body.querySelector('input[type="text"]');
   input.value = draft;
   input.addEventListener('input', () => { draft = input.value; });
   sheet.body.querySelector('form').addEventListener('submit', async (e) => {

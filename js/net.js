@@ -10,6 +10,7 @@
 //   claim   { by, votes }         somebody asking to replace an absent host;
 //                                 votes { id: true to agree, false to decline }
 //   chat    { <key>: { by, name, text, at } }  only with cards in the app
+//   gg      { <playerId>: handNumber }  who congratulated the winner of which hand
 //   game    { rev, prev, s }      s = JSON of the game state, minus history
 //   undo    { <rev>: { s, prev } } recent states, read only when undoing
 //   log     { <handNumber>: JSON } one entry per finished hand
@@ -113,7 +114,7 @@ function changed() {
 function listen(code) {
   stopListening();
   const ref = database().ref(`rooms/${code}`);
-  room = { code, ref, meta: null, config: null, seats: {}, online: {}, keys: {}, claim: null, game: null, log: {}, chat: [], connected: false, hostAwaySince: null };
+  room = { code, ref, meta: null, config: null, seats: {}, online: {}, keys: {}, gg: {}, claim: null, game: null, log: {}, chat: [], connected: false, hostAwaySince: null };
   const current = room;
   const subs = [];
   const on = (target, event, fn) => {
@@ -126,6 +127,7 @@ function listen(code) {
   on(ref.child('seats'), 'value', (s) => { current.seats = s.val() || {}; current.seatsLoaded = true; });
   on(ref.child('online'), 'value', (s) => { current.online = s.val() || {}; });
   on(ref.child('keys'), 'value', (s) => { current.keys = s.val() || {}; });
+  on(ref.child('gg'), 'value', (s) => { current.gg = s.val() || {}; });
   on(ref.child('claim'), 'value', (s) => { current.claim = s.val(); });
   on(ref.child('game'), 'value', (s) => { current.game = s.val(); current.gameLoaded = true; });
   ['child_added', 'child_changed'].forEach((ev) => on(ref.child('log'), ev, (s) => { current.log[s.key] = s.val(); }));
@@ -246,6 +248,12 @@ function setSeatOrder(ids) {
   const here = ids.filter((id) => room.seats[id]);
   return room.ref.child('seats').update(Object.fromEntries(here.map((id, i) => [`${id}/order`, i])));
 }
+
+// ---- congratulating the winner ----
+
+const sendGG = () => room?.ref.child(`gg/${me}`).set(state.table.handNumber);
+// Who did, for the hand that just ended.
+const ggs = () => (state ? state.players.filter((p) => room.gg[p.id] === state.table.handNumber) : []);
 
 // ---- chat ----
 
@@ -465,6 +473,8 @@ PN.net = {
   subscribe: (fn) => { onChange = fn; },
   onChat: (fn) => { onChat = fn; },
   onDeclined: (fn) => { onDeclined = fn; },
+  sendGG,
+  ggs,
   canChat,
   say,
   CHAT_MAX,

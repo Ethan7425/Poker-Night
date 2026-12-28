@@ -46,7 +46,7 @@ function mount(root, ctx) {
   on('[data-create]', 'click', () => ctx.navigate('setup'));
   on('[data-join]', 'submit', (e) => {
     e.preventDefault();
-    ctx.joinTable(el.querySelector('[data-join] input').value);
+    ctx.joinTable(el.querySelector('[data-join] input[type="text"]').value);
   });
   on('[data-hands]', 'click', () => PN.openHandsPage());
   on('[data-feedback]', 'click', () => PN.openFeedback());

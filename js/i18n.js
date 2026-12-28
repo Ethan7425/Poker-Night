@@ -167,7 +167,8 @@ const FR = {
   // summary, history
   'Final standings': 'Classement final', 'Session summary': 'Bilan de la soirée', '{name} wins the night': '{name} gagne la soirée', 'Saved to the all-time leaderboard': 'Enregistré dans le classement général',
   'All-time leaderboard': 'Classement général', 'Back to the start': 'Retour au début', 'No archived sessions yet.': 'Aucune soirée enregistrée.', '{n} session(s) · {w} win(s)': '{n} soirée(s) · {w} victoire(s)',
-  'Hand history': 'Historique des mains', 'No hands recorded yet.': 'Aucune main enregistrée.', 'Level {n}': 'Niveau {n}', 'ante {n}': 'ante {n}',
+  'Hand history': 'Historique des mains', 'Chips over time': 'Les jetons au fil du jeu', 'everyone else folded': 'tous les autres couchés', 'Only you see these': 'Visibles par toi seul',
+  'Say GG to {name}': 'Dire GG à {name}', 'Say GG to the winners': 'Dire GG aux gagnants', 'GG sent': 'GG envoyé', 'GG from {names}': 'GG de {names}', 'No hands recorded yet.': 'Aucune main enregistrée.', 'Level {n}': 'Niveau {n}', 'ante {n}': 'ante {n}',
 
   // hands
   'Best to worst': 'De la meilleure à la moins bonne', 'Best five cards out of seven win.': 'Les cinq meilleures cartes sur sept gagnent.', 'You have': 'Tu as',

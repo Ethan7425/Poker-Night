@@ -36,9 +36,12 @@ function navigate(screen, params = {}) {
   clearOverviewIdleTimer();
   // Online nobody passes a phone: both turn screens are your seat.
   const target = net.getRoom() && ['turn', 'handoff'].includes(screen) ? 'live' : screen;
+  const wasHome = route.screen === 'home';
   const isNew = target !== route.screen || !mounted;
   route = { screen: target, params };
   render();
+  if (target === 'home') PN.closeCards((c) => !c.code);
+  else if (wasHome) trackOpenGame();
   if (isNew) root.firstElementChild?.animate(
     // The live table changes while it appears: see the note on fading there.
     target === 'live' ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: 'translateY(14px) scale(0.985)' }, { opacity: 1, transform: 'none' }],
@@ -126,7 +129,11 @@ net.subscribe(() => {
   if (room.gone) { PN.closeCards((c) => c.code === room.code); leaveTable(t('This table was closed.')); return; }
 
   let allowed = ['lobby'];
-  if (state) allowed = state.meta.phase === 'summary' ? ['summary'] : ['live', 'overview', 'history'];
+  if (state?.meta.phase === 'summary') {
+    // The end of the game takes everyone to the results; from there you may
+    // look back.
+    allowed = seen.state?.meta.phase === 'summary' ? ['summary', 'history'] : ['summary'];
+  } else if (state) allowed = ['live', 'overview', 'history'];
   else if (!room.meta || !room.seatsLoaded || !room.gameLoaded) return; // still loading
   else if (!room.seats[net.me]) { leaveTable(t('The host removed you from the table.')); return; }
 
@@ -173,10 +180,15 @@ async function openTable(config) {
   }
 }
 
+function quitTable() {
+  const code = net.getRoom()?.code;
+  net.leave();
+  if (code) PN.closeCards((c) => c.code === code);
+}
+
 function leaveTable(error) {
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
-  net.leave();
-  PN.pauseCards();
+  quitTable();
   seen = { state: null, host: null, myTurn: false };
   PN.hideDealCall();
   navigate('home', { error });
@@ -199,7 +211,7 @@ function codeFromLink() {
 window.addEventListener('hashchange', () => {
   const code = codeFromLink();
   if (!code) return;
-  if (net.getRoom()) net.leave();
+  if (net.getRoom()) quitTable();
   joinTable(code);
 });
 
@@ -211,7 +223,7 @@ window.addEventListener('beforeunload', () => {
 // Stats: is the game on this phone being played right now?
 function trackOpenGame() {
   if (net.getRoom()) { if (net.isHost()) PN.trackGame(net.getState()); }
-  else if (route.screen !== 'home') PN.trackGame(localStore.getState());
+  else if (!['home', 'setup', 'profile', 'connecting'].includes(route.screen)) PN.trackGame(localStore.getState());
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) trackOpenGame();

@@ -76,6 +76,14 @@ function mount(root, ctx) {
     leaderboardBtn.addEventListener('click', renderAllTime);
     actions.appendChild(leaderboardBtn);
 
+    if (state.handHistoryLog.length) {
+      const historyBtn = document.createElement('button');
+      historyBtn.className = 'btn btn--block btn--lg';
+      historyBtn.textContent = t('Hand history');
+      historyBtn.addEventListener('click', () => ctx.navigate('history'));
+      actions.appendChild(historyBtn);
+    }
+
     const newGameBtn = document.createElement('button');
     newGameBtn.className = 'btn btn--primary btn--block btn--lg';
     newGameBtn.textContent = t('Back to the start');
