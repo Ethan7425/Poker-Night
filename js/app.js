@@ -81,6 +81,8 @@ localStore.subscribe((state) => {
   lastLocal = state;
   if (net.getRoom()) return;
   render();
+  // This phone keeps one such game: a new one replaces the last.
+  PN.closeCards((c) => !c.code && c.session !== state.meta.sessionId);
   PN.trackGame(state);
 });
 
@@ -121,7 +123,7 @@ net.subscribe(() => {
   const room = net.getRoom();
   const state = net.getState();
   if (!room) return;
-  if (room.gone) { leaveTable(t('This table was closed.')); return; }
+  if (room.gone) { PN.closeCards((c) => c.code === room.code); leaveTable(t('This table was closed.')); return; }
 
   let allowed = ['lobby'];
   if (state) allowed = state.meta.phase === 'summary' ? ['summary'] : ['live', 'overview', 'history'];
@@ -135,6 +137,7 @@ net.subscribe(() => {
   else if (route.screen === 'overview' && drawnFor() !== seen.drawn) render();
   followTable(room, state);
   if (net.isHost()) PN.trackGame(state);
+  else if (state && room.meta) PN.dropCard(state.meta.sessionId);
   PN.updatePlayers();
   PN.updateChat();
   PN.placeToast();
@@ -173,6 +176,7 @@ async function openTable(config) {
 function leaveTable(error) {
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   net.leave();
+  PN.pauseCards();
   seen = { state: null, host: null, myTurn: false };
   PN.hideDealCall();
   navigate('home', { error });
@@ -204,12 +208,27 @@ window.addEventListener('beforeunload', () => {
   if (s.meta.phase === 'playing') persistence.saveImmediate(s);
 });
 
+// Stats: is the game on this phone being played right now?
+function trackOpenGame() {
+  if (net.getRoom()) { if (net.isHost()) PN.trackGame(net.getState()); }
+  else if (route.screen !== 'home') PN.trackGame(localStore.getState());
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) trackOpenGame();
+  else if (window.matchMedia('(pointer: coarse)').matches) PN.pauseCards();
+});
+window.addEventListener('pagehide', PN.pauseCards);
+window.addEventListener('pageshow', (e) => { if (e.persisted) trackOpenGame(); });
+
 document.addEventListener('pointerdown', PN.unlockAudio, { once: true });
 
 const linkCode = codeFromLink();
 const room = net.isAvailable() && (linkCode || net.savedRoom());
 if (room) joinTable(room);
 else navigate(localStore.getState().meta.phase === 'playing' ? 'turn' : 'home');
+PN.closeCards((c) => !c.code && c.session !== localStore.getState().meta.sessionId);
+if (!room) trackOpenGame();
+PN.checkCards();
 
 // Offline app shell. Not available under file:// or plain http.
 if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {

@@ -1,13 +1,19 @@
 // For the maker of the app, on Discord: one card per game that keeps itself up
 // to date, and what players write in the feedback form. Off unless filled in
 // in config.js: PN.LAUNCH_HOOK for stats, PN.FEEDBACK_HOOK for feedback. The
-// cards never have names or table codes in them; feedback is posted under the
-// name of the player who wrote it.
+// cards have the players' names but no table codes; feedback is posted under
+// the name of the player who wrote it.
 (function (PN) {
 const { t } = PN;
 
 const MAX = 500;
-const CARD_KEY = 'pokerNight.statsCard.v1'; // { session, id, sent } of the card being kept up to date
+const CARD_KEY = 'pokerNight.statsCard.v1';
+const LONG_BREAK_MS = 30 * 60000;
+const STATUS = {
+  playing: { title: '🟢 Game in progress', color: 0x63cb95 },
+  paused: { title: '⏸️ Not playing right now', color: 0xe6bd55 }, // the app is closed, or its phone locked
+  over: { title: '🏁 Game over', color: 0x8ea398 },
+};
 
 // Feedback has its own channel, or shares the one for stats.
 const feedbackHook = () => PN.FEEDBACK_HOOK || PN.LAUNCH_HOOK;
@@ -26,6 +32,8 @@ async function post(message, hook, id = null) {
 
 // ---- one card per game ----
 
+const TEST = '🧪 Test: ';
+
 function duration(ms) {
   const min = Math.max(1, Math.round(ms / 60000));
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
@@ -34,71 +42,150 @@ function duration(ms) {
 // Hands that were played to the end.
 const handsDone = (state) => state.table.handNumber - (state.table.street ? 1 : 0);
 
-function gameCard(state) {
+function gameCard(state, status) {
   const { hostname } = window.location;
   const online = Boolean(PN.net.getRoom());
   const bots = state.players.filter((p) => PN.net.isBot(p.id)).length;
   const test = bots > 0 || !hostname || /^(localhost|127\.|192\.168\.|10\.)/.test(hostname);
-  const over = state.meta.phase === 'summary';
-  const now = Date.now();
-  const started = state.meta.startedAt || now;
+  const over = status === 'over';
+  const started = state.meta.startedAt || Date.now();
+  const lastHand = Math.max(started, ...state.handHistoryLog.map((h) => h.timestamp || 0));
+  // Opening the app again the next day doesn't make it a 20-hour game.
+  const end = Date.now() - lastHand > LONG_BREAK_MS ? lastHand : Date.now();
   const unix = (ms) => Math.floor(ms / 1000);
   const biggest = Math.max(0, ...state.handHistoryLog.map((h) => h.potTotal));
   const rebuys = state.players.filter((p) => p.totalBuyIns > p.initialStack).length;
+  // Without the signs Discord would read as formatting.
+  const names = state.players.filter((p) => !PN.net.isBot(p.id)).map((p) => p.name.replace(/[\\*_~`|<>[\]]/g, '').trim() || '?').join(', ');
   const field = (name, value) => ({ name, value: String(value), inline: true });
   return {
     embeds: [{
-      title: `${test ? '🧪 Test: ' : ''}${over ? '🏁 Game over' : '🟢 Game in progress'}`,
-      color: over ? 0x8ea398 : 0x63cb95,
+      title: `${test ? TEST : ''}${STATUS[status].title}`,
+      color: STATUS[status].color,
       fields: [
         field('Players', `${state.players.length - bots}${bots ? ` + ${bots} virtual` : ''}`),
-        field('Time played', duration(now - started)),
+        field('Time played', duration(end - started)),
         field('Hands', handsDone(state)),
         field('Started', `<t:${unix(started)}:t>`),
-        field(over ? 'Ended' : 'Last hand', `<t:${unix(now)}:${over ? 't' : 'R'}>`),
+        field(over ? 'Ended' : 'Last hand', `<t:${unix(over ? end : lastHand)}:${over ? 't' : 'R'}>`),
         field('Biggest pot', biggest || '-'),
         field('Type', state.meta.mode === 'tournament' ? 'Tournament' : 'Cash game'),
         field('Played on', `${online ? 'Own phones' : 'One phone'}, ${state.settings.appCards ? 'cards in the app' : 'real cards'}`),
         field('Rebought', `${rebuys} player${rebuys === 1 ? '' : 's'}`),
+        { name: 'Who played', value: names.slice(0, 1000) || '-' },
       ],
     }],
   };
 }
 
-function savedCard(session) {
+// The cards this phone looks after, newest last:
+// { session, code, id, status, sent, message }. `code` is the online table,
+// `sent` what Discord knows, null when it has to be told again.
+function savedCards() {
   try {
-    const card = JSON.parse(localStorage.getItem(CARD_KEY));
-    return card?.session === session ? card : { session };
-  } catch { return { session }; }
+    return [].concat(JSON.parse(localStorage.getItem(CARD_KEY)) || []);
+  } catch { return []; }
 }
 
-let timer = null;
+const savedCard = (session) => savedCards().find((c) => c.session === session) || { session };
+
+function saveCard(session, changes) {
+  const card = { ...savedCard(session), ...changes };
+  localStorage.setItem(CARD_KEY, JSON.stringify([...savedCards().filter((c) => c.session !== session), card].slice(-10)));
+}
+
+async function sendCard(session) {
+  const { id: mine, code, message, sent } = savedCard(session);
+  if (!message || !PN.LAUNCH_HOOK) return;
+  try {
+    const id = mine || (code && await PN.net.statsCard(code)); // another phone may have been host before
+    let kept = id;
+    try {
+      kept = await post(message, PN.LAUNCH_HOOK, id) || id;
+    } catch (e) {
+      if (!id || e.status !== 404) throw e;
+      // Somebody deleted the card. Only a game still going gets a new one.
+      if (savedCard(session).status !== 'playing') return;
+      kept = await post(message, PN.LAUNCH_HOOK);
+    }
+    if (kept !== mine) saveCard(session, { id: kept });
+    if (code && kept !== id) PN.net.statsCard(code, kept);
+  } catch (e) {
+    console.warn('Stats not sent', e); // must never get in the way of a game
+    if (savedCard(session).sent === sent) saveCard(session, { sent: null });
+  }
+}
+
+const waiting = {}; // session -> { timer, save } of news about to be sent
 let sending = Promise.resolve(); // one at a time, so a game never gets two cards
+const queue = (session) => { sending = sending.then(() => sendCard(session)); };
+
+function forget(session) {
+  clearTimeout(waiting[session]?.timer);
+  delete waiting[session];
+}
+
+// Phones stop an app they hide, so that is the last moment to say anything. A
+// computer keeps it running.
+const isAsleep = () => document.hidden && window.matchMedia('(pointer: coarse)').matches;
 
 // Call whenever a game changes, on the phone that runs it.
 function trackGame(state) {
   if (!PN.LAUNCH_HOOK || !state || !state.table.handNumber || !['playing', 'summary'].includes(state.meta.phase)) return;
   const session = state.meta.sessionId;
-  const news = `${state.meta.phase}/${handsDone(state)}/${state.players.length}`;
-  clearTimeout(timer);
-  if (savedCard(session).sent === news) return;
+  const code = PN.net.getRoom()?.code || null;
+  const status = state.meta.phase === 'summary' ? 'over' : isAsleep() ? 'paused' : 'playing';
+  const news = `${status}/${handsDone(state)}/${state.players.length}`;
+  forget(session);
+  const known = savedCard(session);
+  if (known.message && known.sent === news) return;
+  const message = gameCard(state, status);
+  const save = () => { forget(session); saveCard(session, { code, status, sent: news, message }); };
   // A moment later: after a reload the finished hands come in one by one.
-  timer = setTimeout(() => {
-    sending = sending.then(async () => {
-      const card = savedCard(session);
-      const id = card.id || await PN.net.statsCard(); // another phone may have been host before
-      const message = gameCard(state);
-      let kept = id;
-      try {
-        kept = await post(message, PN.LAUNCH_HOOK, id) || id;
-      } catch (e) {
-        if (!id || e.status !== 404) throw e;
-        kept = await post(message, PN.LAUNCH_HOOK); // somebody deleted the card
-      }
-      localStorage.setItem(CARD_KEY, JSON.stringify({ session, id: kept, sent: news }));
-      if (kept && kept !== id) PN.net.statsCard(kept);
-    }).catch((e) => console.warn('Stats not sent', e)); // must never get in the way of a game
-  }, state.meta.phase === 'summary' ? 200 : 1200);
+  if (status === 'over') { save(); queue(session); } else waiting[session] = { save, timer: setTimeout(() => { save(); queue(session); }, 1200) };
+}
+
+// Changes only what the card says about the game: paused or over.
+function setStatus(card, status) {
+  const [embed] = card.message.embeds;
+  const title = `${embed.title.startsWith(TEST) ? TEST : ''}${STATUS[status].title}`;
+  const message = { embeds: [{ ...embed, title, color: STATUS[status].color }] };
+  saveCard(card.session, { status, sent: status, message });
+  // Not in the queue if possible: the app may be gone in a moment.
+  if (card.id) sendCard(card.session);
+  else queue(card.session);
+}
+
+// The app is being closed or put away.
+function pauseCards() {
+  Object.values(waiting).forEach((w) => w.save());
+  savedCards().filter((c) => c.message && c.status === 'playing').forEach((c) => setStatus(c, 'paused'));
+}
+
+// Games that no longer exist: those `which` says yes to.
+function closeCards(which) {
+  if (savedCards().some((c) => c.status !== 'over' && which(c))) Object.values(waiting).forEach((w) => w.save());
+  savedCards().filter((c) => c.message && c.status !== 'over' && which(c)).forEach((c) => setStatus(c, 'over'));
+}
+
+// Another phone runs this game now, and its card.
+function dropCard(session) {
+  forget(session);
+  const cards = savedCards();
+  if (cards.some((c) => c.session === session)) localStorage.setItem(CARD_KEY, JSON.stringify(cards.filter((c) => c.session !== session)));
+}
+
+// When the app opens: says what couldn't be sent, and closes the cards of
+// online tables that were deleted in the meantime.
+async function checkCards() {
+  if (!PN.LAUNCH_HOOK) return;
+  savedCards().filter((c) => c.message && !c.sent).forEach((c) => queue(c.session));
+  const open = savedCards().filter((c) => c.message && c.code && c.status !== 'over');
+  await Promise.all(open.map(async (card) => {
+    try {
+      if (!await PN.net.tableExists(card.code)) closeCards((c) => c.session === card.session);
+    } catch { /* offline: next time */ }
+  }));
 }
 
 // ---- feedback ----
@@ -141,6 +228,6 @@ function openFeedback() {
   });
 }
 
-Object.assign(PN, { trackGame, openFeedback, canSendFeedback: () => Boolean(feedbackHook()) });
+Object.assign(PN, { trackGame, pauseCards, closeCards, dropCard, checkCards, openFeedback, canSendFeedback: () => Boolean(feedbackHook()) });
 
 })(window.PN = window.PN || {});

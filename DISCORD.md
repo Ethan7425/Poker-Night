@@ -2,12 +2,18 @@
 
 - Stats: one card per game. It appears when the first hand is dealt and
   updates itself after every hand: players, time played, hands, when it
-  started, last hand, biggest pot, type of game. It turns into "Game over" when
-  the host presses "End session". If people just close the app, it stays "in
-  progress", and "Last hand" tells you when they stopped.
+  started, last hand, biggest pot, type of game, who played. Its title says:
+  - 🟢 Game in progress: the app is open on the phone that runs the game.
+  - ⏸️ Not playing right now: that phone closed the app, left or is locked. It
+    goes back to 🟢 if they return.
+  - 🏁 Game over: they pressed "End session", started another game, or the
+    table was deleted. If you delete a table in Firebase while nobody has the
+    app open, the card changes when that phone next opens it.
+  A phone that dies or loses its internet can't tell Discord, so "Last hand"
+  is the one to trust then.
 - Feedback: what a player wrote, posted under their name.
 
-Cards have no names and no table codes in them. Games on your own computer or
+Cards have the players' names in them, but no table codes. Games on your own computer or
 with virtual players say "Test". In `js/config.js`, `PN.LAUNCH_HOOK` is where stats go and
 `PN.FEEDBACK_HOOK` where feedback goes. Without the second, feedback goes to
 the stats channel. With both empty, nothing is sent and the Feedback buttons

@@ -165,7 +165,10 @@ async function createRoom(config, profile) {
       // eslint-disable-next-line no-await-in-loop
       await withTimeout(ref.update({ config: JSON.stringify(config), [`seats/${me}`]: seatFrom(profile, 0) }));
       // A finished table has no other clean-up, so its host drops it here.
-      if (oldRoom) database().ref(`rooms/${oldRoom}`).remove();
+      if (oldRoom) {
+        database().ref(`rooms/${oldRoom}`).remove();
+        PN.closeCards((c) => c.code === oldRoom);
+      }
       localStorage.setItem(HOSTED_KEY, code);
       listen(code);
       return code;
@@ -442,15 +445,20 @@ function canUndo() {
 }
 
 // Which Discord message is this game's card (see stats.js), for whoever is host.
-async function statsCard(id = null) {
-  if (!room) return null;
-  const ref = room.ref.child('statsCard');
-  if (id) { ref.set(id); return id; }
-  return (await withTimeout(ref.once('value'))).val();
+async function statsCard(code, id = null) {
+  if (id) {
+    // Writing to a table that was deleted would bring a piece of it back.
+    if (room?.code === code && room.meta) room.ref.child('statsCard').set(id);
+    return id;
+  }
+  return (await withTimeout(database().ref(`rooms/${code}/statsCard`).once('value'))).val();
 }
+
+const tableExists = async (code) => (await withTimeout(database().ref(`rooms/${code}/meta`).once('value'))).exists();
 
 PN.net = {
   statsCard,
+  tableExists,
   me,
   isAvailable,
   savedRoom: () => localStorage.getItem(ROOM_KEY),

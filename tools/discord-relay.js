@@ -17,8 +17,8 @@ export default {
     const feedback = request.method === 'POST' && typeof username === 'string' && /^.{1,40}$/u.test(username)
       && typeof content === 'string' && /^[\s\S]{1,560}$/u.test(content);
     const card = Array.isArray(embeds) && embeds.length === 1 && !username && !content
-      && /^(🧪 Test: )?(🟢 Game in progress|🏁 Game over)$/u.test(embeds[0]?.title)
-      && JSON.stringify(embeds).length < 1500 && !/https?:/i.test(JSON.stringify(embeds));
+      && /^(🧪 Test: )?(🟢 Game in progress|⏸️ Not playing right now|🏁 Game over)$/u.test(embeds[0]?.title)
+      && JSON.stringify(embeds).length < 2500 && !/https?:/i.test(JSON.stringify(embeds));
     if (!feedback && !card || (request.method === 'PATCH' && !(card && id))) return new Response(null, { status: 400, headers: cors });
     const hook = (feedback && env.FEEDBACK_WEBHOOK) || env.WEBHOOK;
     const answer = await fetch(id ? `${hook}/messages/${id}` : `${hook}?wait=true`, {
